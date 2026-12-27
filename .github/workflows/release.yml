@@ -54,3 +54,8 @@ jobs:
           cp deploy/install-native.sh home-monitor-install.sh
           sha256sum home-monitor-install.sh > home-monitor-install.sh.sha256
           gh release upload "$GITHUB_REF_NAME" home-monitor-install.sh home-monitor-install.sh.sha256 --repo "$GITHUB_REPOSITORY"
+  native-install-smoke:
+    needs: installer
+    uses: ./.github/workflows/native-install-smoke.yml
+    with:
+      version: ${{ github.ref_name }}

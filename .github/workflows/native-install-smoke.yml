@@ -1,0 +1,76 @@
+name: Native installation smoke test
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published release tag
+        type: string
+        required: true
+        default: v0.3.0
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Download and verify published installer
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          base="https://github.com/EltsinDS/home-monitor/releases/download/$VERSION"
+          curl --proto '=https' --tlsv1.2 -fsSL "$base/home-monitor-install.sh" -o home-monitor-install.sh
+          curl --proto '=https' --tlsv1.2 -fsSL "$base/home-monitor-install.sh.sha256" -o home-monitor-install.sh.sha256
+          sha256sum --check home-monitor-install.sh.sha256
+          sudo env HOME_MONITOR_VERSION="$VERSION" HOME_MONITOR_PORT=19891 bash home-monitor-install.sh
+          sudo systemctl is-active home-monitor-agent home-monitor-web
+      - name: Verify native services, owner key, health and persisted browser session
+        run: |
+          sudo python3 - <<'PY'
+          import http.cookiejar,json,pathlib,subprocess,time,urllib.request,urllib.error
+          base='http://127.0.0.1:19891'
+          for i in range(30):
+              try:
+                  with urllib.request.urlopen(base+'/api/info',timeout=2) as r: info=json.load(r)
+                  break
+              except OSError: time.sleep(1)
+          else: raise SystemExit('Native dashboard not ready')
+          assert info['access_required']
+          try:
+              urllib.request.urlopen(base+'/api/snapshot',timeout=3)
+              raise AssertionError('unauthorized monitoring access')
+          except urllib.error.HTTPError as e: assert e.code==401
+          token=pathlib.Path('/etc/home-monitor/file-token').read_text().strip()
+          jar=http.cookiejar.CookieJar();browser=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+          request=urllib.request.Request(base+'/api/auth/login',data=json.dumps({'token':token,'remember':True}).encode(),headers={'Content-Type':'application/json','X-Home-Monitor-Request':'1'},method='POST')
+          with browser.open(request,timeout=5) as r:
+              assert json.load(r)['role']=='owner'
+              assert 'HttpOnly' in r.headers['Set-Cookie']
+          for i in range(30):
+              try:
+                  with browser.open(base+'/api/health',timeout=3) as r: health=json.load(r)
+                  break
+              except OSError:time.sleep(1)
+          else:raise SystemExit('Native collector not ready')
+          assert health['state']=='ok'
+          subprocess.run(['systemctl','restart','home-monitor-web.service'],check=True)
+          for i in range(15):
+              try:
+                  with browser.open(base+'/api/auth/session',timeout=3) as r:session=json.load(r)
+                  break
+              except OSError:time.sleep(1)
+          else:raise SystemExit('Native web did not restart')
+          assert session['authenticated'] and session['role']=='owner'
+          print('Native install, services, authorization, health and session persistence verified')
+          PY
+      - name: Stop native services
+        if: always()
+        run: sudo systemctl stop home-monitor-agent home-monitor-web || true
