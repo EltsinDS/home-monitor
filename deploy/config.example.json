@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/EltsinDS/home-monitor/main/docs/config.schema.json",
+  "version": 1,
+  "sampling_seconds": 5,
+  "history_days": 2,
+  "collectors": {
+    "cpu": true,
+    "memory": true,
+    "gpu": true,
+    "disks": true,
+    "fans": true,
+    "network": true,
+    "tailscale": true,
+    "docker": true,
+    "bluetooth": true
+  },
+  "custom_metrics": [],
+  "access": {
+    "required": true,
+    "session_days": 30,
+    "secure_cookie": false,
+    "keys": [{ "id": "owner", "role": "owner", "file": "/etc/home-monitor/file-token" }]
+  },
+  "files": []
+}

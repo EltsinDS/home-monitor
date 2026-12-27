@@ -1,4 +1,6 @@
 mod agent;
+mod auth;
+mod config;
 mod files;
 mod history;
 mod web;
@@ -25,12 +27,18 @@ fn data_dir() -> PathBuf {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     match env::args().nth(1).as_deref() {
-        Some("agent") => agent::run(data_dir()).await,
-        Some("web") | None => web::run(data_dir()).await,
+        Some("agent") => agent::run(data_dir(), config::Config::load()?).await,
+        Some("web") | None => web::run(data_dir(), config::Config::load()?).await,
+        Some("check-config") => {
+            let config = config::Config::load()?;
+            auth::Auth::load(&config.access)?;
+            println!("Configuration valid");
+            Ok(())
+        }
         Some("--version") => {
             println!("home-monitor {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        _ => Err("Usage: home-monitor [agent|web|--version]".into()),
+        _ => Err("Usage: home-monitor [agent|web|check-config|--version]".into()),
     }
 }

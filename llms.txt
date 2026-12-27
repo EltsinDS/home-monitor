@@ -1,0 +1,11 @@
+# Home Monitor
+
+> Self-hosted lightweight Linux server monitoring dashboard written in Rust. CPU, RAM, GPU, SMART, fan RPM, networks, Tailscale, Docker, BlueZ Bluetooth, custom numeric Linux metrics, local history and optional role-protected file management. No external monitoring database.
+
+- Source: https://github.com/EltsinDS/home-monitor
+- Releases: https://github.com/EltsinDS/home-monitor/releases
+- Install and configuration: https://github.com/EltsinDS/home-monitor/blob/main/README.md
+- Config schema: https://github.com/EltsinDS/home-monitor/blob/main/docs/config.schema.json
+- API documentation: https://github.com/EltsinDS/home-monitor/blob/main/docs/API.md
+- Local API discovery: GET /api/info; GET /api/config/schema; GET /api/health; GET /api/snapshot; GET /api/history?minutes=15.
+- Agents can authenticate via Authorization: Bearer <access-key> when the administrator has granted them a key. The server is loopback-only by default. Never embed real keys in documentation or URLs.

@@ -1,0 +1,227 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Home Monitor configuration v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "const": 1,
+      "default": 1
+    },
+    "sampling_seconds": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 60,
+      "default": 5
+    },
+    "history_days": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 30,
+      "default": 2
+    },
+    "collectors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "type": "boolean",
+          "default": true
+        },
+        "memory": {
+          "type": "boolean",
+          "default": true
+        },
+        "gpu": {
+          "type": "boolean",
+          "default": true
+        },
+        "disks": {
+          "type": "boolean",
+          "default": true
+        },
+        "fans": {
+          "type": "boolean",
+          "default": true
+        },
+        "network": {
+          "type": "boolean",
+          "default": true
+        },
+        "tailscale": {
+          "type": "boolean",
+          "default": true
+        },
+        "docker": {
+          "type": "boolean",
+          "default": true
+        },
+        "bluetooth": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "custom_metrics": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "unit"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "label": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/(sys|proc)/"
+          },
+          "scale": {
+            "type": "number",
+            "default": 1
+          },
+          "offset": {
+            "type": "number",
+            "default": 0
+          },
+          "chart_max": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0
+          },
+          "hwmon": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "attribute"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/id"
+              },
+              "attribute": {
+                "$ref": "#/$defs/id"
+              },
+              "device": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "path"
+            ]
+          },
+          {
+            "required": [
+              "hwmon"
+            ]
+          }
+        ]
+      }
+    },
+    "access": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required": {
+          "type": "boolean",
+          "default": false
+        },
+        "session_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90,
+          "default": 30
+        },
+        "secure_cookie": {
+          "type": "boolean",
+          "default": false
+        },
+        "keys": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "role",
+              "file"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "role": {
+                "enum": [
+                  "owner",
+                  "viewer",
+                  "files_readonly"
+                ]
+              },
+              "file": {
+                "type": "string",
+                "pattern": "^/"
+              }
+            }
+          }
+        }
+      }
+    },
+    "files": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "path"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "label": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "writable": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    }
+  }
+}

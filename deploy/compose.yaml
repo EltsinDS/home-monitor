@@ -11,6 +11,7 @@ services:
       - "127.0.0.1:${HOME_MONITOR_PORT:-19888}:19888"
     volumes:
       - ${HOME_MONITOR_HOST_DATA:-/var/lib/home-monitor}:/data:ro
+      - /etc/home-monitor:/etc/home-monitor:ro
     read_only: true
     cap_drop: [ALL]
     security_opt:

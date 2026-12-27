@@ -1,4 +1,5 @@
 use crate::{
+    config::Config,
     history::{self, Sample},
     now,
 };
@@ -605,23 +606,88 @@ async fn docker() -> Value {
     json!(list)
 }
 
-pub async fn run(dir: PathBuf) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+fn property(interface: &Value, key: &str) -> Value {
+    interface[key]["data"].clone()
+}
+fn parse_bluetooth(value: &Value) -> Option<Value> {
+    let objects = value["data"].get(0)?.as_object()?;
+    let mut adapters = Vec::new();
+    let mut devices = Vec::new();
+    for (path, interfaces) in objects {
+        if let Some(adapter) = interfaces.get("org.bluez.Adapter1") {
+            adapters.push(json!({"id":path.rsplit('/').next(),"name":property(adapter,"Alias"),"address":property(adapter,"Address"),"powered":property(adapter,"Powered"),"discoverable":property(adapter,"Discoverable"),"pairable":property(adapter,"Pairable")}));
+        }
+        if let Some(device) = interfaces.get("org.bluez.Device1") {
+            let battery = interfaces
+                .get("org.bluez.Battery1")
+                .map(|v| property(v, "Percentage"));
+            devices.push(json!({"name":property(device,"Alias"),"address":property(device,"Address"),"paired":property(device,"Paired"),"connected":property(device,"Connected"),"trusted":property(device,"Trusted"),"rssi":property(device,"RSSI"),"battery":battery,"adapter":property(device,"Adapter").as_str().and_then(|v|v.rsplit('/').next())}));
+        }
+    }
+    Some(
+        json!({"state":if adapters.is_empty(){"no_adapter"}else{"ok"},"adapters":adapters,"devices":devices}),
+    )
+}
+async fn bluetooth() -> Value {
+    let result = command_json(
+        "busctl",
+        &[
+            "--system",
+            "--auto-start=no",
+            "--json=short",
+            "call",
+            "org.bluez",
+            "/",
+            "org.freedesktop.DBus.ObjectManager",
+            "GetManagedObjects",
+        ],
+    )
+    .await
+    .and_then(|v| parse_bluetooth(&v));
+    result.unwrap_or_else(||json!({"state":"unavailable","adapters":children("/sys/class/bluetooth").iter().map(|p|json!({"id":basename(p)})).collect::<Vec<_>>(),"devices":[]}))
+}
+fn status(enabled: bool, available: bool, partial: bool) -> Value {
+    let state = if !enabled {
+        "disabled"
+    } else if !available {
+        "unavailable"
+    } else if partial {
+        "partial"
+    } else {
+        "ok"
+    };
+    json!({"state":state})
+}
+
+pub async fn run(
+    dir: PathBuf,
+    config: Config,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     fs::create_dir_all(&dir)?;
     let mut old = Counters::default();
     let mut devices = Vec::new();
     let mut smart = HashMap::new();
     let mut last_scan = 0;
     let mut pruned_day = 0;
-    let mut timer = tokio::time::interval(Duration::from_secs(5));
+    let mut timer = tokio::time::interval(Duration::from_secs(config.sampling_seconds));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let enabled = &config.collectors;
     loop {
         timer.tick().await;
         let timestamp = now();
         let instant = Instant::now();
         let current = Counters {
-            cpu: cpu_ticks(),
-            disk: disk_counters(),
-            net: network_counters(),
+            cpu: enabled.cpu.then(cpu_ticks).flatten(),
+            disk: if enabled.disks {
+                disk_counters()
+            } else {
+                HashMap::new()
+            },
+            net: if enabled.network {
+                network_counters()
+            } else {
+                HashMap::new()
+            },
             last: Some(instant),
         };
         let elapsed = old
@@ -630,7 +696,7 @@ pub async fn run(dir: PathBuf) -> Result<(), Box<dyn std::error::Error + Send + 
             .filter(|s| *s > 0.0);
         let hwmon = children("/sys/class/hwmon");
         let mut metrics = Metrics::new();
-        if timestamp.saturating_sub(last_scan) >= 60 {
+        if enabled.disks && timestamp.saturating_sub(last_scan) >= 60 {
             devices = block_devices().await;
             smart.extend(smart_info(&devices).await);
             smart.retain(|name, data| {
@@ -639,39 +705,119 @@ pub async fn run(dir: PathBuf) -> Result<(), Box<dyn std::error::Error + Send + 
             });
             last_scan = timestamp;
         }
-        let cpu = cpu(&old, &current, &hwmon, &mut metrics);
-        let memory = memory(&hwmon, &mut metrics);
-        let disks = disks(
-            &devices,
-            &smart,
-            &hwmon,
-            &old,
-            &current,
-            elapsed,
-            &mut metrics,
-        );
-        let fans = fans(&hwmon, &mut metrics);
+        let cpu = if enabled.cpu {
+            cpu(&old, &current, &hwmon, &mut metrics)
+        } else {
+            Value::Null
+        };
+        let memory = if enabled.memory {
+            memory(&hwmon, &mut metrics)
+        } else {
+            Value::Null
+        };
+        let disks = if enabled.disks {
+            disks(
+                &devices,
+                &smart,
+                &hwmon,
+                &old,
+                &current,
+                elapsed,
+                &mut metrics,
+            )
+        } else {
+            Vec::new()
+        };
+        let fans = if enabled.fans {
+            fans(&hwmon, &mut metrics)
+        } else {
+            Vec::new()
+        };
         let mut gpu_metrics = Metrics::new();
         let mut network_metrics = Metrics::new();
-        let (gpu_data, network_data, tail, containers) = tokio::join!(
-            gpus(&mut gpu_metrics),
-            network(&old, &current, elapsed, &mut network_metrics),
-            tailscale(),
-            docker()
+        let (gpu_data, network_data, tail, containers, bluetooth_data) = tokio::join!(
+            async {
+                if enabled.gpu {
+                    gpus(&mut gpu_metrics).await
+                } else {
+                    Vec::new()
+                }
+            },
+            async {
+                if enabled.network {
+                    network(&old, &current, elapsed, &mut network_metrics).await
+                } else {
+                    Value::Null
+                }
+            },
+            async {
+                if enabled.tailscale {
+                    tailscale().await
+                } else {
+                    Value::Null
+                }
+            },
+            async {
+                if enabled.docker {
+                    docker().await
+                } else {
+                    Value::Null
+                }
+            },
+            async {
+                if enabled.bluetooth {
+                    bluetooth().await
+                } else {
+                    Value::Null
+                }
+            }
         );
         metrics.extend(gpu_metrics);
         metrics.extend(network_metrics);
-        let snapshot = json!({"timestamp":timestamp,"hostname":read("/proc/sys/kernel/hostname"),"kernel":read("/proc/sys/kernel/osrelease"),"cpu":cpu,"memory":memory,"gpus":gpu_data,"fans":fans,"disks":disks,"network":network_data,"tailscale":tail,"containers":containers});
+        let custom:Vec<_>=config.custom_metrics.iter().map(|m|{
+            let value=m.value();
+            metric(&mut metrics,format!("custom.{}",m.id),value);
+            json!({"id":m.id,"label":m.label,"unit":m.unit,"value":value,"chart_max":m.chart_max,"state":if value.is_some(){"ok"}else{"unavailable"}})
+        }).collect();
+        let states = json!({
+          "cpu":status(enabled.cpu,!cpu.is_null()&&current.cpu.is_some(),cpu["temperature"].is_null()),
+          "memory":status(enabled.memory,memory["total"].as_u64().is_some_and(|v|v>0),memory["temperature"].is_null()),
+          "gpu":status(enabled.gpu,!gpu_data.is_empty(),gpu_data.iter().any(|g|g["usage"].is_null()||g["temperature"].is_null())),
+          "disks":status(enabled.disks,!disks.is_empty(),disks.iter().any(|d|d["temperature"].is_null()||d["smart"].is_null())),
+          "fans":status(enabled.fans,!fans.is_empty(),fans.iter().any(|f|f["rpm"].is_null())),
+          "network":status(enabled.network,network_data["interfaces"].as_array().is_some_and(|a|!a.is_empty()),false),
+          "tailscale":status(enabled.tailscale,!tail.is_null(),tail["state"]!="Running"),
+          "docker":status(enabled.docker,!containers.is_null(),containers.as_array().is_some_and(|a|a.iter().any(|d|d["State"]=="running"&&d["MemUsage"].is_null()))),
+          "bluetooth":status(enabled.bluetooth,bluetooth_data["state"]=="ok",false)
+        });
+        let snapshot = json!({"timestamp":timestamp,"hostname":read("/proc/sys/kernel/hostname"),"kernel":read("/proc/sys/kernel/osrelease"),"cpu":cpu,"memory":memory,"gpus":gpu_data,"fans":fans,"disks":disks,"network":network_data,"tailscale":tail,"containers":containers,"bluetooth":bluetooth_data,"custom_metrics":custom,"collectors":states,"sampling_seconds":config.sampling_seconds,"history_days":config.history_days});
         if let Err(e) = history::write_snapshot(&dir, &snapshot, &Sample { timestamp, metrics }) {
             eprintln!("write metrics: {e}");
         }
         let day = timestamp / 86400;
         if day != pruned_day {
-            if let Err(e) = history::prune(&dir, day) {
+            if let Err(e) = history::prune(&dir, day, config.history_days) {
                 eprintln!("prune history: {e}");
             }
             pruned_day = day;
         }
         old = current;
+    }
+}
+
+#[cfg(test)]
+mod bluetooth_tests {
+    use super::*;
+    #[test]
+    fn parses_bluez_and_no_adapter() {
+        let raw = json!({"data":[{"/org/bluez/hci0":{"org.bluez.Adapter1":{"Powered":{"data":true},"Alias":{"data":"Adapter"}}},"/org/bluez/hci0/dev_TEST":{"org.bluez.Device1":{"Alias":{"data":"Keyboard"},"Connected":{"data":true},"Paired":{"data":true}},"org.bluez.Battery1":{"Percentage":{"data":90}}}}]});
+        let parsed = parse_bluetooth(&raw).unwrap();
+        assert_eq!(parsed["state"], "ok");
+        assert_eq!(parsed["devices"][0]["battery"], 90);
+        assert_eq!(
+            parse_bluetooth(&json!({"data":[{}]})).unwrap()["state"],
+            "no_adapter"
+        );
+        assert!(parse_bluetooth(&Value::Null).is_none());
     }
 }

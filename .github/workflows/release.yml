@@ -1,0 +1,56 @@
+name: Release Linux binaries
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  binaries:
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup target add --toolchain 1.100.1 ${{ matrix.target }}
+      - run: cargo +1.100.1 build --release --locked --target ${{ matrix.target }}
+      - name: Verify static binary and missing optional collectors
+        env:
+          ASSET: home-monitor-linux-${{ matrix.arch }}
+          RUST_TARGET: ${{ matrix.target }}
+        run: |
+          cp "target/$RUST_TARGET/release/home-monitor" "$ASSET"
+          file "$ASSET" | tee binary-info.txt
+          grep -Eq 'statically linked|static-pie linked' binary-info.txt
+          docker run --rm --network none -v "$PWD/$ASSET:/home-monitor:ro" debian:bookworm-slim /home-monitor --version
+          docker run --rm --network none -v "$PWD/$ASSET:/home-monitor:ro" debian:bookworm-slim sh -ec 'HOME_MONITOR_DATA=/tmp/hm /home-monitor agent >/tmp/agent.log 2>&1 & pid=$!; for i in $(seq 1 30); do if test -s /tmp/hm/snapshot.json; then cat /tmp/hm/snapshot.json; kill "$pid"; exit 0; fi; sleep 1; done; cat /tmp/agent.log >&2; kill "$pid"; exit 1' > smoke.json
+          jq -e '.collectors.tailscale.state == "unavailable" and .collectors.docker.state == "unavailable" and .collectors.bluetooth.state == "unavailable"' smoke.json
+          sha256sum "$ASSET" > "$ASSET.sha256"
+      - name: Publish binaries and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: home-monitor-linux-${{ matrix.arch }}
+        run: gh release upload "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" --repo "$GITHUB_REPOSITORY"
+  installer:
+    needs: binaries
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Publish native installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp deploy/install-native.sh home-monitor-install.sh
+          sha256sum home-monitor-install.sh > home-monitor-install.sh.sha256
+          gh release upload "$GITHUB_REF_NAME" home-monitor-install.sh home-monitor-install.sh.sha256 --repo "$GITHUB_REPOSITORY"

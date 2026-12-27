@@ -9,7 +9,6 @@ User=root
 Group=home-monitor
 UMask=0027
 Environment=HOME_MONITOR_DATA=@DATA_DIR@
-Environment=HOME_MONITOR_HISTORY_DAYS=2
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=/opt/home-monitor-v2/home-monitor agent
 Restart=on-failure

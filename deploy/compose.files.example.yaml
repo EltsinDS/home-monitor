@@ -1,11 +1,8 @@
-# Copy to /opt/home-monitor-v2/compose.files.yaml and edit explicit paths.
-# HOME_MONITOR_UID/GID in .env must be the non-root owner of writable directories.
+# Set access.keys and files in /etc/home-monitor/config.json, with paths
+# /files/projects and /files/archive. Set the non-root UID/GID in .env.
+# Mount paths must match the configuration and access policy.
 services:
   web:
-    environment:
-      HOME_MONITOR_FILES: '[{"id":"projects","label":"Projects","path":"/files/projects","writable":true},{"id":"archive","label":"Archive","path":"/files/archive","writable":false}]'
-      HOME_MONITOR_FILE_TOKEN: /run/secrets/file-token
     volumes:
       - /srv/projects:/files/projects:rw
       - /srv/archive:/files/archive:ro
-      - /etc/home-monitor/file-token:/run/secrets/file-token:ro

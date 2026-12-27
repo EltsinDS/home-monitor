@@ -1,8 +1,12 @@
+use crate::{
+    auth::{Auth, Identity, csrf},
+    config::{FileRoot as Root, Role},
+};
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::{Body, Bytes},
     extract::{DefaultBodyLimit, Query, Request, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -15,23 +19,14 @@ use std::{
     io::{self, Read, Write},
     os::fd::{AsRawFd, FromRawFd},
     os::unix::fs::OpenOptionsExt,
-    path::PathBuf,
     sync::Arc,
 };
 use tokio::{io::AsyncReadExt, sync::Semaphore};
 
 const MAX_UPLOAD: usize = 32 * 1024 * 1024;
-#[derive(Clone, Deserialize)]
-struct Root {
-    id: String,
-    label: String,
-    path: PathBuf,
-    #[serde(default)]
-    writable: bool,
-}
 struct Files {
     roots: Vec<Root>,
-    token: String,
+    auth: Arc<Auth>,
     permits: Arc<Semaphore>,
 }
 #[derive(Deserialize)]
@@ -134,23 +129,7 @@ fn root<'a>(files: &'a Files, id: &str, write: bool) -> Result<&'a Root, ApiErro
     }
     Ok(root)
 }
-fn valid_token(expected: &str, headers: &HeaderMap) -> bool {
-    let Some(actual) = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-    else {
-        return false;
-    };
-    expected.len() >= 32
-        && actual.len() == expected.len()
-        && actual
-            .bytes()
-            .zip(expected.bytes())
-            .fold(0u8, |a, (b, c)| a | (b ^ c))
-            == 0
-}
-async fn authorize(State(files): State<Arc<Files>>, request: Request, next: Next) -> Response {
+async fn authorize(State(files): State<Arc<Files>>, mut request: Request, next: Next) -> Response {
     if files.roots.is_empty() {
         return err(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -158,22 +137,35 @@ async fn authorize(State(files): State<Arc<Files>>, request: Request, next: Next
         )
         .into_response();
     }
-    if !valid_token(&files.token, request.headers()) {
-        return err(StatusCode::UNAUTHORIZED, "File access token required").into_response();
+    let Some(identity) = files.auth.identity(request.headers()) else {
+        return err(StatusCode::UNAUTHORIZED, "File access key required").into_response();
+    };
+    if !identity.role.file_read() {
+        return err(
+            StatusCode::FORBIDDEN,
+            "File access is not allowed for this role",
+        )
+        .into_response();
+    }
+    if request.method() != Method::GET && request.method() != Method::HEAD {
+        if identity.role != Role::Owner {
+            return err(StatusCode::FORBIDDEN, "Read-only access").into_response();
+        }
+        if identity.cookie && !csrf(request.headers()) {
+            return err(StatusCode::FORBIDDEN, "Request header required").into_response();
+        }
     }
     let Ok(_permit) = files.permits.clone().try_acquire_owned() else {
         return err(StatusCode::TOO_MANY_REQUESTS, "Too many file operations").into_response();
     };
+    request.extensions_mut().insert(identity);
     next.run(request).await
 }
-async fn roots(State(files): State<Arc<Files>>) -> Json<Value> {
-    Json(json!(
-        files
-            .roots
-            .iter()
-            .map(|r| json!({"id":r.id,"label":r.label,"writable":r.writable}))
-            .collect::<Vec<_>>()
-    ))
+async fn roots(
+    State(files): State<Arc<Files>>,
+    Extension(identity): Extension<Identity>,
+) -> Json<Value> {
+    Json(json!(files.roots.iter().map(|r|json!({"id":r.id,"label":r.label,"writable":r.writable&&identity.role==Role::Owner})).collect::<Vec<_>>()))
 }
 fn list_entries(root: &Root, path: &str) -> io::Result<Value> {
     let dir = directory(root, path)?;
@@ -209,9 +201,11 @@ fn list_entries(root: &Root, path: &str) -> io::Result<Value> {
 }
 async fn list(
     State(files): State<Arc<Files>>,
+    Extension(identity): Extension<Identity>,
     Query(location): Query<Location>,
 ) -> Result<Json<Value>, ApiError> {
-    let root = root(&files, &location.root, false)?.clone();
+    let mut root = root(&files, &location.root, false)?.clone();
+    root.writable &= identity.role == Role::Owner;
     let data = tokio::task::spawn_blocking(move || list_entries(&root, &location.path))
         .await
         .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "File operation failed"))?
@@ -379,36 +373,13 @@ async fn upload(
     Ok(Json(json!({"ok":true})))
 }
 
-pub fn router() -> Result<Router, Box<dyn std::error::Error + Send + Sync>> {
-    let root_config: Vec<Root> =
-        serde_json::from_str(&std::env::var("HOME_MONITOR_FILES").unwrap_or_else(|_| "[]".into()))?;
-    for r in &root_config {
-        if r.id.is_empty()
-            || !r
-                .id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-            || !r.path.is_absolute()
-        {
-            return Err("Invalid file root configuration".into());
-        }
-    }
-    let token = if root_config.is_empty() {
-        String::new()
-    } else {
-        let path = std::env::var("HOME_MONITOR_FILE_TOKEN")?;
-        let token = fs::read_to_string(path)?.trim().to_owned();
-        if token.len() < 32 {
-            return Err("File token must have at least 32 characters".into());
-        }
-        token
-    };
+pub fn router(root_config: Vec<Root>, auth: Arc<Auth>) -> Router {
     let state = Arc::new(Files {
         roots: root_config,
-        token,
+        auth,
         permits: Arc::new(Semaphore::new(2)),
     });
-    Ok(Router::new()
+    Router::new()
         .route("/api/files/roots", get(roots))
         .route("/api/files/list", get(list))
         .route("/api/files/download", get(download))
@@ -416,7 +387,7 @@ pub fn router() -> Result<Router, Box<dyn std::error::Error + Send + Sync>> {
         .route("/api/files/upload", put(upload))
         .layer(DefaultBodyLimit::max(MAX_UPLOAD))
         .layer(middleware::from_fn_with_state(state.clone(), authorize))
-        .with_state(state))
+        .with_state(state)
 }
 
 #[cfg(test)]

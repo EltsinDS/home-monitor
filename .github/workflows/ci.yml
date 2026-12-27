@@ -17,7 +17,7 @@ jobs:
       - run: cargo +1.100.1 fmt --check
       - run: cargo +1.100.1 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.100.1 test --locked
-      - run: node --check static/app.js && node --check static/files.js
+      - run: node --check static/app.js && node --check static/auth.js && node --check static/files.js && node --check static/i18n.js
       - run: docker build -t home-monitor:ci .
   audit:
     runs-on: ubuntu-24.04

@@ -32,15 +32,7 @@ pub fn write_snapshot(dir: &Path, snapshot: &Value, sample: &Sample) -> io::Resu
     Ok(())
 }
 
-pub fn retention_days() -> u64 {
-    std::env::var("HOME_MONITOR_HISTORY_DAYS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(2u64)
-        .clamp(2, 30)
-}
-
-pub fn prune(dir: &Path, day: u64) -> io::Result<()> {
+pub fn prune(dir: &Path, day: u64, retention_days: u64) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -49,7 +41,7 @@ pub fn prune(dir: &Path, day: u64) -> io::Result<()> {
             .and_then(|s| s.strip_prefix("history-"))
             .and_then(|s| s.strip_suffix(".jsonl"))
             .and_then(|s| s.parse::<u64>().ok());
-        if old.is_some_and(|d| d.saturating_add(retention_days()) <= day)
+        if old.is_some_and(|d| d.saturating_add(retention_days) <= day)
             && entry.file_type()?.is_file()
         {
             fs::remove_file(entry.path())?;
@@ -58,10 +50,10 @@ pub fn prune(dir: &Path, day: u64) -> io::Result<()> {
     Ok(())
 }
 
-pub fn query(dir: &Path, minutes: u64, now: u64) -> io::Result<Value> {
+pub fn query(dir: &Path, minutes: u64, now: u64, sampling_seconds: u64) -> io::Result<Value> {
     let end = now;
     let start = end.saturating_sub(minutes * 60);
-    let step = (minutes * 60 / 180).max(5);
+    let step = (minutes * 60 / 180).max(sampling_seconds).max(5);
     let mut buckets: BTreeMap<u64, BTreeMap<String, (f64, u64)>> = BTreeMap::new();
     for day in start / 86400..=end / 86400 {
         let file = match File::open(dir.join(format!("history-{day}.jsonl"))) {
@@ -116,7 +108,7 @@ mod tests {
             };
             write_snapshot(&dir, &serde_json::json!({}), &sample).unwrap();
         }
-        let result = query(&dir, 15, time).unwrap();
+        let result = query(&dir, 15, time, 5).unwrap();
         assert_eq!(result["series"]["cpu"].as_array().unwrap().len(), 1);
         assert_eq!(result["series"]["cpu"][0][1].as_f64(), Some(6.));
         let old = dir.join("history-1.jsonl");
@@ -136,7 +128,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fs::metadata(&current).unwrap().len(), 64 * 1024 * 1024);
-        prune(&dir, 100).unwrap();
+        prune(&dir, 100, 2).unwrap();
         assert!(!old.exists());
         assert!(current.exists());
         fs::remove_dir_all(dir).unwrap();
