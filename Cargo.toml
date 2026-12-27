@@ -1,6 +1,6 @@
 [package]
 name = "home-monitor"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 license = "MIT"
 description = "A lightweight self-hosted Linux monitoring and file-management dashboard"

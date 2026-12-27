@@ -1,11 +1,11 @@
 use crate::{
-    config::Config,
+    config::{Config, FanVisibility},
     history::{self, Sample},
     now,
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ffi::CString,
     fs,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
@@ -196,8 +196,50 @@ fn memory(hwmon: &[PathBuf], metrics: &mut Metrics) -> Value {
         .max_by(f64::total_cmp);
     json!({"total":total,"used":used,"available":available,"usage":metric(metrics,"memory.usage",ratio(used as f64,total as f64)),"temperature":metric(metrics,"memory.temperature",temperature),"sensors":sensors,"swap_total":swap_total,"swap_used":swap_used})
 }
-fn fans(hwmon: &[PathBuf], metrics: &mut Metrics) -> Vec<Value> {
+/// A zero tachometer reading alone cannot distinguish an unplugged header from a stalled fan.
+/// Remember channels that have reported real rotation; allow administrators to override them.
+fn fan_visible(
+    seen: &mut BTreeSet<String>,
+    visibility: &FanVisibility,
+    id: &str,
+    rpm: Option<f64>,
+) -> bool {
+    if visibility.exclude.iter().any(|v| v == id) {
+        return false;
+    }
+    let rotating = rpm.is_some_and(|v| v > 0.0);
+    if rotating && seen.len() < 256 {
+        seen.insert(id.to_owned());
+    }
+    rotating
+        || visibility.show_unobserved
+        || seen.contains(id)
+        || visibility.include.iter().any(|v| v == id)
+}
+fn load_fan_inventory(dir: &Path) -> BTreeSet<String> {
+    fs::read_to_string(dir.join("fan-inventory.json"))
+        .ok()
+        .and_then(|v| serde_json::from_str::<BTreeSet<String>>(&v).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|id| id.len() <= 256)
+        .take(256)
+        .collect()
+}
+fn save_fan_inventory(dir: &Path, seen: &BTreeSet<String>) -> std::io::Result<()> {
+    let temporary = dir.join("fan-inventory.tmp");
+    let file = fs::File::create(&temporary)?;
+    serde_json::to_writer(file, seen)?;
+    fs::rename(temporary, dir.join("fan-inventory.json"))
+}
+fn fans(
+    hwmon: &[PathBuf],
+    metrics: &mut Metrics,
+    seen: &mut BTreeSet<String>,
+    visibility: &FanVisibility,
+) -> (Vec<Value>, Vec<Value>) {
     let mut result = Vec::new();
+    let mut controls = Vec::new();
     for sensor in hwmon {
         let name = read(sensor.join("name")).unwrap_or_else(|| basename(sensor));
         let device = fs::canonicalize(sensor.join("device"))
@@ -217,13 +259,28 @@ fn fans(hwmon: &[PathBuf], metrics: &mut Metrics) -> Vec<Value> {
             }
             let id = format!("{name}.{device}.fan{index}");
             let rpm = number(&path).filter(|n| *n >= 0.0);
+            if !fan_visible(seen, visibility, &id, rpm) {
+                continue;
+            }
             let label = read(sensor.join(format!("fan{index}_label")))
                 .unwrap_or_else(|| format!("Fan {index}"));
             let pwm = number(sensor.join(format!("pwm{index}")))
                 .map(|n| (n / 255.0 * 100.0).clamp(0.0, 100.0));
-            result.push(json!({"id":id,"sensor":name,"label":label,"rpm":metric(metrics,format!("fan.{id}.rpm"),rpm),"pwm":pwm}));
+            let confirmed = seen.contains(&id)
+                || visibility.include.contains(&id)
+                || rpm.is_some_and(|v| v > 0.0);
+            let state = if !confirmed {
+                "unconfirmed"
+            } else if rpm.is_none() {
+                "unavailable"
+            } else if rpm == Some(0.0) {
+                "stopped"
+            } else {
+                "running"
+            };
+            result.push(json!({"id":id,"sensor":name,"label":label,"state":state,"rpm":metric(metrics,format!("fan.{id}.rpm"),rpm),"pwm":pwm}));
         }
-        // Some GPUs expose only a PWM duty cycle, with no tachometer.
+        // PWM-only outputs do not establish that a physical fan or tachometer is attached.
         for path in children(sensor) {
             let file = basename(&path);
             let Some(index) = file.strip_prefix("pwm") else {
@@ -236,11 +293,11 @@ fn fans(hwmon: &[PathBuf], metrics: &mut Metrics) -> Vec<Value> {
                 continue;
             }
             if let Some(pwm) = number(&path).map(|n| (n / 255.0 * 100.0).clamp(0.0, 100.0)) {
-                result.push(json!({"id":format!("{name}.{device}.pwm{index}"),"sensor":name,"label":format!("PWM {index}"),"rpm":null,"pwm":pwm}));
+                controls.push(json!({"id":format!("{name}.{device}.pwm{index}"),"sensor":name,"label":format!("PWM {index}"),"pwm":pwm}));
             }
         }
     }
-    result
+    (result, controls)
 }
 fn disk_counters() -> HashMap<String, (u64, u64, u64)> {
     read("/proc/diskstats")
@@ -669,6 +726,8 @@ pub async fn run(
     let mut smart = HashMap::new();
     let mut last_scan = 0;
     let mut pruned_day = 0;
+    let mut seen_fans = load_fan_inventory(&dir);
+    let mut persisted_fan_count = seen_fans.len();
     let mut timer = tokio::time::interval(Duration::from_secs(config.sampling_seconds));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let enabled = &config.collectors;
@@ -728,11 +787,17 @@ pub async fn run(
         } else {
             Vec::new()
         };
-        let fans = if enabled.fans {
-            fans(&hwmon, &mut metrics)
+        let (fans, fan_controls) = if enabled.fans {
+            fans(&hwmon, &mut metrics, &mut seen_fans, &config.fan_visibility)
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
+        if seen_fans.len() != persisted_fan_count {
+            match save_fan_inventory(&dir, &seen_fans) {
+                Ok(()) => persisted_fan_count = seen_fans.len(),
+                Err(e) => eprintln!("write fan inventory: {e}"),
+            }
+        }
         let mut gpu_metrics = Metrics::new();
         let mut network_metrics = Metrics::new();
         let (gpu_data, network_data, tail, containers, bluetooth_data) = tokio::join!(
@@ -790,7 +855,7 @@ pub async fn run(
           "docker":status(enabled.docker,!containers.is_null(),containers.as_array().is_some_and(|a|a.iter().any(|d|d["State"]=="running"&&d["MemUsage"].is_null()))),
           "bluetooth":status(enabled.bluetooth,bluetooth_data["state"]=="ok",false)
         });
-        let snapshot = json!({"timestamp":timestamp,"hostname":read("/proc/sys/kernel/hostname"),"kernel":read("/proc/sys/kernel/osrelease"),"cpu":cpu,"memory":memory,"gpus":gpu_data,"fans":fans,"disks":disks,"network":network_data,"tailscale":tail,"containers":containers,"bluetooth":bluetooth_data,"custom_metrics":custom,"collectors":states,"sampling_seconds":config.sampling_seconds,"history_days":config.history_days});
+        let snapshot = json!({"timestamp":timestamp,"hostname":read("/proc/sys/kernel/hostname"),"kernel":read("/proc/sys/kernel/osrelease"),"cpu":cpu,"memory":memory,"gpus":gpu_data,"fans":fans,"fan_controls":fan_controls,"disks":disks,"network":network_data,"tailscale":tail,"containers":containers,"bluetooth":bluetooth_data,"custom_metrics":custom,"collectors":states,"sampling_seconds":config.sampling_seconds,"history_days":config.history_days});
         if let Err(e) = history::write_snapshot(&dir, &snapshot, &Sample { timestamp, metrics }) {
             eprintln!("write metrics: {e}");
         }
@@ -819,5 +884,67 @@ mod bluetooth_tests {
             "no_adapter"
         );
         assert!(parse_bluetooth(&Value::Null).is_none());
+    }
+}
+
+#[cfg(test)]
+mod fan_tests {
+    use super::*;
+    #[test]
+    fn detects_rotating_fans_and_preserves_known_stopped_fans() {
+        let mut seen = BTreeSet::new();
+        let default = FanVisibility::default();
+        assert!(!fan_visible(&mut seen, &default, "unused", Some(0.0)));
+        assert!(!fan_visible(&mut seen, &default, "unknown", None));
+        assert!(fan_visible(&mut seen, &default, "fan1", Some(1200.0)));
+        assert!(fan_visible(&mut seen, &default, "fan1", Some(0.0)));
+        assert!(fan_visible(&mut seen, &default, "fan1", None));
+        let overrides = FanVisibility {
+            include: vec!["fan2".into()],
+            exclude: vec!["fan1".into()],
+            show_unobserved: false,
+        };
+        assert!(fan_visible(&mut seen, &overrides, "fan2", Some(0.0)));
+        assert!(!fan_visible(&mut seen, &overrides, "fan1", Some(1200.0)));
+        assert!(!fan_visible(&mut seen, &overrides, "unused", Some(0.0)));
+    }
+
+    #[test]
+    fn hardware_channels_and_pwm_only_outputs_are_separate() {
+        let path =
+            std::env::temp_dir().join(format!("home-monitor-fan-test-{}", std::process::id()));
+        let sensor = path.join("hwmon-test");
+        let gpu = path.join("gpu-test");
+        fs::create_dir_all(&sensor).unwrap();
+        fs::create_dir_all(&gpu).unwrap();
+        fs::write(sensor.join("name"), "test-controller").unwrap();
+        for (index, rpm) in [(1, 1000), (2, 1200), (3, 800), (4, 0), (5, 0)] {
+            fs::write(sensor.join(format!("fan{index}_input")), rpm.to_string()).unwrap();
+        }
+        fs::write(gpu.join("name"), "test-gpu").unwrap();
+        fs::write(gpu.join("pwm1"), "128").unwrap();
+        let hwmon = [sensor.clone(), gpu];
+        let mut seen = BTreeSet::new();
+        let mut metrics = Metrics::new();
+        let (detected, controls) = fans(&hwmon, &mut metrics, &mut seen, &FanVisibility::default());
+        assert_eq!(detected.len(), 3);
+        assert_eq!(controls.len(), 1);
+        assert_eq!(metrics.len(), 3);
+        save_fan_inventory(&path, &seen).unwrap();
+        let mut restored = load_fan_inventory(&path);
+        fs::write(sensor.join("fan2_input"), "0").unwrap();
+        let (detected, _) = fans(
+            &hwmon,
+            &mut metrics,
+            &mut restored,
+            &FanVisibility::default(),
+        );
+        assert_eq!(detected.len(), 3);
+        assert!(
+            detected
+                .iter()
+                .any(|f| f["state"] == "stopped" && f["rpm"].as_f64() == Some(0.0))
+        );
+        fs::remove_dir_all(path).unwrap();
     }
 }

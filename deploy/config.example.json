@@ -19,7 +19,18 @@
     "required": true,
     "session_days": 30,
     "secure_cookie": false,
-    "keys": [{ "id": "owner", "role": "owner", "file": "/etc/home-monitor/file-token" }]
+    "keys": [
+      {
+        "id": "owner",
+        "role": "owner",
+        "file": "/etc/home-monitor/file-token"
+      }
+    ]
   },
-  "files": []
+  "files": [],
+  "fan_visibility": {
+    "show_unobserved": false,
+    "include": [],
+    "exclude": []
+  }
 }

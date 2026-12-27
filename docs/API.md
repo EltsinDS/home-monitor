@@ -27,7 +27,7 @@ Use `Authorization: Bearer <access-key>` for an agent, CLI, or other non-browser
 
 - `timestamp`: Unix seconds of last collection; `sampling_seconds` and `history_days` describe the configured schedule.
 - `collectors`: keyed map of feature status objects. `state` is `ok`, `partial`, `unavailable` or `disabled`. Unavailable individual measurements are JSON `null`. The service continues collecting other metrics even if optional programs or hardware are missing.
-- `cpu`, `memory`, `gpus`, `disks`, `fans`, `network`, `tailscale`, `containers`, `bluetooth`, `custom_metrics`: current values discovered at runtime. Optional disabled or missing services may be `null`; collections may be empty.
+- `cpu`, `memory`, `gpus`, `disks`, `fans`, `fan_controls`, `network`, `tailscale`, `containers`, `bluetooth`, `custom_metrics`: current values discovered at runtime. Optional disabled or missing services may be `null`; collections may be empty.
 - Capacity uses bytes, disk throughput bytes/s, network throughput bits/s, temperatures °C, fan speed RPM and usage percent. Bluetooth battery uses percentage, if exposed by BlueZ.
 - `custom_metrics` entries have `id`, `label`, `unit`, `value`, `chart_max`, `state`. History uses `custom.<id>` as the series key.
 
@@ -47,3 +47,5 @@ History is `{start, end, step, series}`. Each series maps a stable metric ID to 
 ```
 
 Use either `path` or `hwmon` for each metric. A hwmon source optionally accepts `device` as the suffix of the canonical kernel device path to distinguish multiple sensors with the same driver. No arbitrary commands are accepted. Missing, unreadable and nonnumeric values report unavailable. The configuration is loaded on restart and is never editable via the public HTTP API.
+
+Fan entries represent tachometer channels confirmed by a positive RPM observation or explicit inclusion. The agent persists the observed fan IDs in its data directory so a previously rotating fan still appears at 0 RPM if it stops. By default unobserved zero-RPM headers are hidden. `fan_visibility.show_unobserved` exposes unconfirmed headers for diagnostics, while `include`/`exclude` lists allow administrator overrides using the API fan IDs. `fan_controls` contains PWM-only outputs with no tachometer and is separate from the detected fan list. PWM is a control duty cycle, not an actual speed.

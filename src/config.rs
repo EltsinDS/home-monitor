@@ -108,6 +108,17 @@ pub struct CustomMetric {
 fn one() -> f64 {
     1.0
 }
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FanVisibility {
+    /// Show unused/unknown tachometer inputs for hardware diagnostics.
+    pub show_unobserved: bool,
+    /// Explicitly connected fan IDs, including zero-RPM fans before first rotation.
+    pub include: Vec<String>,
+    /// Formerly observed but physically removed fans, or unused inputs.
+    pub exclude: Vec<String>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -117,6 +128,7 @@ pub struct Config {
     pub sampling_seconds: u64,
     pub history_days: u64,
     pub collectors: Collectors,
+    pub fan_visibility: FanVisibility,
     pub custom_metrics: Vec<CustomMetric>,
     pub access: Access,
     pub files: Vec<FileRoot>,
@@ -129,6 +141,7 @@ impl Default for Config {
             sampling_seconds: 5,
             history_days: 2,
             collectors: Collectors::default(),
+            fan_visibility: FanVisibility::default(),
             custom_metrics: vec![],
             access: Access::default(),
             files: vec![],
@@ -196,6 +209,15 @@ impl Config {
             return Err(
                 "Configuration exceeds the custom metric, file root or access key limit".into(),
             );
+        }
+        for ids in [&self.fan_visibility.include, &self.fan_visibility.exclude] {
+            if ids.len() > 256
+                || ids
+                    .iter()
+                    .any(|id| id.is_empty() || id.len() > 256 || id.chars().any(char::is_control))
+            {
+                return Err("Invalid fan visibility ID or too many IDs".into());
+            }
         }
         if !distinct(self.custom_metrics.iter().map(|m| m.id.as_str()))
             || !distinct(self.files.iter().map(|m| m.id.as_str()))

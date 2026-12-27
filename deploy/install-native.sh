@@ -5,7 +5,7 @@ if [[ $(id -u) != 0 ]]; then echo 'Run with sudo.' >&2; exit 1; fi
 if [[ $(uname -s) != Linux ]] || ! command -v systemctl >/dev/null; then echo 'Linux with systemd is required.' >&2; exit 1; fi
 for cmd in curl sha256sum install groupadd useradd getent od tr; do command -v "$cmd" >/dev/null || { echo "Install $cmd first." >&2; exit 1; }; done
 case $(uname -m) in x86_64|amd64) arch=amd64;; aarch64|arm64) arch=arm64;; *) echo 'Supported architectures: amd64, arm64.' >&2; exit 1;; esac
-version=${HOME_MONITOR_VERSION:-v0.3.0}
+version=${HOME_MONITOR_VERSION:-v0.3.1}
 [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid release version.' >&2; exit 1; }
 base="https://github.com/EltsinDS/home-monitor/releases/download/$version"
 data=${HOME_MONITOR_HOST_DATA:-/var/lib/home-monitor}

@@ -216,6 +216,34 @@
           }
         }
       }
+    },
+    "fan_visibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "show_unobserved": {
+          "type": "boolean",
+          "default": false
+        },
+        "include": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          }
+        },
+        "exclude": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          }
+        }
+      }
     }
   },
   "$defs": {

@@ -108,7 +108,7 @@ The same binary has `agent` and `web` subcommands. For unprivileged Linux develo
 
 ## Troubleshooting sensors
 
-Check `sensors` and `/sys/class/hwmon/`. Fan RPM requires kernel driver support for `fan*_input`; some devices expose just `pwm*`. Load compatible kernel modules according to motherboard and kernel documentation. The collector does not force unrecognized hardware access, change fan speeds or invent values for absent sensors. DIMM temperature depends on a supported memory sensor. See the [Linux hwmon interface](https://docs.kernel.org/hwmon/sysfs-interface.html).
+Check `sensors` and `/sys/class/hwmon/`. Fan RPM requires kernel driver support for `fan*_input`; some devices expose just `pwm*`. Load compatible kernel modules according to motherboard and kernel documentation. Home Monitor displays confirmed tachometer channels by default and remembers them across restarts, so a stopped fan remains visible. Optional `fan_visibility.include`, `exclude`, and `show_unobserved` settings handle zero-RPM fans and removed headers; PWM-only outputs are exposed separately in the API. The collector does not force unrecognized hardware access, change fan speeds or invent values for absent sensors. DIMM temperature depends on a supported memory sensor. See the [Linux hwmon interface](https://docs.kernel.org/hwmon/sysfs-interface.html).
 
 ## License
 
