@@ -1,0 +1,36 @@
+mod agent;
+mod files;
+mod history;
+mod web;
+
+use std::{
+    env,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn data_dir() -> PathBuf {
+    env::var_os("HOME_MONITOR_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/var/lib/home-monitor"))
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    match env::args().nth(1).as_deref() {
+        Some("agent") => agent::run(data_dir()).await,
+        Some("web") | None => web::run(data_dir()).await,
+        Some("--version") => {
+            println!("home-monitor {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        _ => Err("Usage: home-monitor [agent|web|--version]".into()),
+    }
+}

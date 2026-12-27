@@ -1,0 +1,6 @@
+/target/
+/.env
+/secrets/
+*.local
+*.log
+.DS_Store

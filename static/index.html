@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101419">
+  <title>Home Monitor</title><link rel="stylesheet" href="/assets/style.css"><script defer src="/assets/app.js"></script><script defer src="/assets/files.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div><h1>Home Monitor</h1><p class="subtitle" id="host">Linux</p></div>
+    <div class="head-right"><button id="language" class="quiet-button" aria-label="Language">RU</button><div class="connection"><span class="dot" id="health-dot"></span><span id="health-label" data-i18n="connecting">Connecting…</span><small id="updated"></small></div></div>
+  </header>
+  <main>
+    <div class="toolbar"><nav aria-label="Dashboard"><a href="#system" data-tab="system" data-i18n="system">System</a><a href="#network" data-tab="network" data-i18n="network">Network &amp; Tailscale</a><a href="#docker" data-tab="docker">Docker</a><a href="#files" data-tab="files" data-i18n="files">Files</a></nav><div class="ranges" id="ranges"><button data-range="15" class="selected" data-i18n="m15">15 min</button><button data-range="60" data-i18n="h1">1 h</button><button data-range="360" data-i18n="h6">6 h</button><button data-range="1440" data-i18n="h24">24 h</button></div></div>
+    <p id="notice" class="notice" hidden></p>
+    <section id="panel-system" class="tab"><div class="summary"><span>Uptime <b id="uptime">—</b></span><span>Load average <b id="load">—</b></span><span data-i18n="kernel">Kernel</span><b id="kernel">—</b></div><div class="grid hardware" id="hardware"></div><h2 data-i18n="storage">Storage</h2><div class="grid disks" id="disks"></div><h2 data-i18n="fans">Fans</h2><div class="grid fan-grid" id="fans"></div></section>
+    <section id="panel-network" class="tab" hidden><div class="summary"><span><span data-i18n="defaultRoute">Default route</span> <b id="default-route">—</b></span><span>Tailnet <b id="tailnet-status">—</b></span><span>Exit node <b id="exit-node">—</b></span></div><div class="grid hardware" id="interfaces"></div><h2><span data-i18n="peers">Tailscale devices</span> <small id="peer-count"></small></h2><div class="table-wrap"><table><thead><tr><th data-i18n="device">Device</th><th>Tailscale IP</th><th data-i18n="status">Status</th><th data-i18n="connection">Connection</th><th data-i18n="traffic">Received / sent</th></tr></thead><tbody id="peers"></tbody></table></div></section>
+    <section id="panel-docker" class="tab" hidden><div class="summary"><span><span data-i18n="total">Total</span> <b id="docker-total">—</b></span><span><span data-i18n="running">Running</span> <b id="docker-active">—</b></span><span><span data-i18n="stopped">Stopped</span> <b id="docker-stopped">—</b></span></div><div class="table-wrap"><table><thead><tr><th data-i18n="container">Container</th><th data-i18n="status">Status</th><th>CPU</th><th>RAM</th><th data-i18n="ports">Ports</th></tr></thead><tbody id="containers"></tbody></table></div></section>
+    <section id="panel-files" class="tab" hidden>
+      <div id="file-login" class="card file-login"><h2 data-i18n="unlockFiles">Unlock file manager</h2><p class="subtitle" data-i18n="fileTokenHelp">Enter your file access token.</p><div class="file-login-row"><input id="file-token" type="password" autocomplete="off" data-placeholder="token" placeholder="Access token"><button id="file-unlock" class="primary-button" data-i18n="unlock">Unlock</button></div><p id="file-login-error" class="note"></p></div>
+      <div id="file-browser" hidden><div class="file-toolbar"><div id="file-roots" class="file-roots"></div><button id="file-lock" class="quiet-button" data-i18n="lock">Lock</button></div><div class="file-toolbar file-location"><div id="file-path" class="breadcrumbs"></div><div class="file-actions"><button id="file-up" class="quiet-button" data-i18n="up">Up</button><button id="file-mkdir" class="quiet-button" data-i18n="newFolder">New folder</button><button id="file-upload" class="primary-button" data-i18n="upload">Upload</button><input id="file-picker" type="file" multiple hidden><button id="file-refresh" class="quiet-button" data-i18n="refresh">Refresh</button></div></div><p id="file-message" class="notice" hidden></p><div class="table-wrap"><table class="file-table"><thead><tr><th data-i18n="name">Name</th><th data-i18n="size">Size</th><th data-i18n="modified">Modified</th><th data-i18n="actions">Actions</th></tr></thead><tbody id="file-entries"></tbody></table></div></div>
+      <dialog id="file-preview"><div class="dialog-header"><strong id="preview-name"></strong><button id="preview-close" class="quiet-button" data-i18n="close">Close</button></div><pre id="preview-content"></pre></dialog>
+      <dialog id="file-operation"><h2 id="operation-title"></h2><p id="operation-description" class="subtitle"></p><input id="operation-name" type="text" autocomplete="off"><div class="dialog-actions"><button id="operation-cancel" class="quiet-button" data-i18n="cancel">Cancel</button><button id="operation-confirm" class="primary-button" data-i18n="confirm">Confirm</button></div></dialog>
+    </section>
+    <footer><span data-i18n="refreshInfo">Live metrics · history up to 24 h</span><span>Home Monitor 0.2</span></footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,30 @@
+[Unit]
+Description=Home Monitor Linux collector
+After=local-fs.target docker.service tailscaled.service
+RequiresMountsFor=@DATA_DIR@
+
+[Service]
+Type=simple
+User=root
+Group=home-monitor
+UMask=0027
+Environment=HOME_MONITOR_DATA=@DATA_DIR@
+Environment=HOME_MONITOR_HISTORY_DAYS=2
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/opt/home-monitor-v2/home-monitor agent
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ReadWritePaths=@DATA_DIR@
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+MemoryMax=128M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

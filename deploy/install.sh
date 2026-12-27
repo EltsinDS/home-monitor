@@ -1,0 +1,49 @@
+#!/bin/bash
+set -euo pipefail
+if [[ $(id -u) != 0 ]]; then echo 'Run this installer with sudo.' >&2; exit 1; fi
+cd "$(dirname "$0")/.."
+if [[ $(uname -s) != Linux ]] || ! command -v systemctl >/dev/null || ! docker compose version >/dev/null; then
+  echo 'Linux with systemd, Docker Engine 28+ and Docker Compose is required.' >&2; exit 1
+fi
+data_dir=${HOME_MONITOR_HOST_DATA:-/var/lib/home-monitor}
+port=${HOME_MONITOR_PORT:-19888}
+if [[ ! "$data_dir" =~ ^/[a-zA-Z0-9._/-]+$ || ! "$port" =~ ^[0-9]+$ ]] || ((port < 1024 || port > 65535)); then
+  echo 'Invalid data directory or port.' >&2; exit 1
+fi
+existing_config=/opt/home-monitor-v2/.env
+if [[ -f "$existing_config" ]]; then
+  # Reuse the installed data path and port on updates.
+  data_dir=$(sed -n 's/^HOME_MONITOR_HOST_DATA=//p' "$existing_config")
+  port=$(sed -n 's/^HOME_MONITOR_PORT=//p' "$existing_config")
+  if [[ ! "$data_dir" =~ ^/[a-zA-Z0-9._/-]+$ || ! "$port" =~ ^[0-9]+$ ]]; then echo 'Invalid installed configuration.' >&2; exit 1; fi
+fi
+if [[ ! -x /usr/bin/lsblk ]] && ! command -v lsblk >/dev/null; then echo 'Install util-linux (lsblk) first.' >&2; exit 1; fi
+if ! getent group home-monitor >/dev/null; then groupadd --system home-monitor; fi
+install -d -o root -g home-monitor -m 0750 "$data_dir"
+install -d -o root -g root -m 0755 /opt/home-monitor-v2
+install -d -o root -g home-monitor -m 0750 /etc/home-monitor
+image=home-monitor:local-v2
+docker build --build-arg "CARGO_NET_OFFLINE=${CARGO_NET_OFFLINE:-false}" -t "$image" .
+container=$(docker create "$image")
+cleanup(){ docker rm "$container" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+docker cp "$container:/usr/local/bin/home-monitor" /opt/home-monitor-v2/home-monitor.new
+chmod 0755 /opt/home-monitor-v2/home-monitor.new
+chown root:root /opt/home-monitor-v2/home-monitor.new
+mv -f /opt/home-monitor-v2/home-monitor.new /opt/home-monitor-v2/home-monitor
+install -m 0644 deploy/compose.yaml /opt/home-monitor-v2/compose.yaml
+install -m 0644 deploy/compose.files.example.yaml /opt/home-monitor-v2/compose.files.example.yaml
+if [[ ! -e "$existing_config" ]]; then
+  umask 027
+  printf 'HOME_MONITOR_HOST_DATA=%s\nHOME_MONITOR_DATA_GID=%s\nHOME_MONITOR_PORT=%s\nHOME_MONITOR_UID=65534\nHOME_MONITOR_GID=65534\n' "$data_dir" "$(getent group home-monitor | cut -d: -f3)" "$port" > "$existing_config"
+fi
+sed "s|@DATA_DIR@|$data_dir|g" deploy/home-monitor-agent.service.in > /etc/systemd/system/home-monitor-agent.service
+chmod 0644 /etc/systemd/system/home-monitor-agent.service
+systemctl daemon-reload
+systemctl enable home-monitor-agent.service
+systemctl restart home-monitor-agent.service
+cd /opt/home-monitor-v2
+compose=(docker compose --project-name home-monitor-v2 -f compose.yaml)
+if [[ -f compose.files.yaml ]]; then compose+=(-f compose.files.yaml); fi
+"${compose[@]}" up -d --force-recreate
+printf 'Home Monitor: http://127.0.0.1:%s/\n' "$port"

@@ -1,0 +1,25 @@
+services:
+  web:
+    image: ${HOME_MONITOR_IMAGE:-home-monitor:local-v2}
+    user: "${HOME_MONITOR_UID:-65534}:${HOME_MONITOR_GID:-65534}"
+    group_add:
+      - "${HOME_MONITOR_DATA_GID}"
+    environment:
+      HOME_MONITOR_DATA: /data
+      HOME_MONITOR_BIND: 0.0.0.0:19888
+    ports:
+      - "127.0.0.1:${HOME_MONITOR_PORT:-19888}:19888"
+    volumes:
+      - ${HOME_MONITOR_HOST_DATA:-/var/lib/home-monitor}:/data:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    mem_limit: 192m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
