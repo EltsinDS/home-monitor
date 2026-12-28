@@ -1,6 +1,6 @@
 # Home Monitor
 
-Lightweight open-source Linux server monitoring dashboard for home labs, NAS machines and development servers, written in Rust. CPU, RAM, GPU, disks, SMART, fan RPM, networks, Tailscale, Docker, Bluetooth, custom metrics and optional role-protected file management. No external monitoring database or cloud account is required.
+Lightweight open-source Linux server monitoring and management dashboard for home labs, NAS machines and development servers. A Rust backend serves a responsive Svelte and TypeScript interface. Monitor CPU, RAM, GPU, disk health, fan RPM, motherboard sensors, network interfaces, Tailscale, Docker and Bluetooth. Optional owner-only management includes Wi-Fi, Bluetooth, file browsing and an interactive browser terminal. No external monitoring database or cloud account is required.
 
 Available in English, Russian, Spanish, Simplified Chinese, French, German, Brazilian Portuguese and Japanese.
 
@@ -10,6 +10,8 @@ Available in English, Russian, Spanish, Simplified Chinese, French, German, Braz
 
 ```sh
 curl -fL https://github.com/EltsinDS/home-monitor/releases/latest/download/home-monitor-install.sh -o home-monitor-install.sh
+curl -fL https://github.com/EltsinDS/home-monitor/releases/latest/download/home-monitor-install.sh.sha256 -o home-monitor-install.sh.sha256
+sha256sum -c home-monitor-install.sh.sha256
 sudo bash home-monitor-install.sh
 ```
 
@@ -33,7 +35,7 @@ Install optional host tools for enhanced metrics: `util-linux` (`lsblk`), `iprou
 sudo apt install util-linux iproute2 smartmontools pciutils bluez
 ```
 
-All optional measurements degrade gracefully. Missing tools, services, hardware or permissions are reported as unavailable; available metrics keep updating. Bluetooth only reads existing BlueZ adapters and known devices, including paired/connected state and battery when exposed. It never searches, pairs or connects devices.
+All optional measurements degrade gracefully. Missing tools, services, hardware or permissions are reported as unavailable; available metrics keep updating. Bluetooth monitoring reads existing BlueZ adapters and known devices, including paired/connected state and battery when exposed. Active control is opt-in through the separate management broker.
 
 ## Docker-based installation
 
@@ -45,7 +47,7 @@ cd home-monitor
 sudo ./deploy/install.sh
 ```
 
-The Rust collector runs as a root-owned systemd service without an HTTP listener. The separate web container runs as non-root, drops capabilities, has read-only root filesystem and no Docker, Tailscale or BlueZ control sockets. Its sole network listener is published on host loopback. `sudo ./deploy/update.sh` from a reviewed checkout rebuilds and restarts the installation. `CARGO_NET_OFFLINE=true` is available for fully cached builds.
+The Rust collector runs as a root-owned systemd service without an HTTP listener. The separate web container runs as non-root, drops capabilities and has a read-only root filesystem, a dedicated preferences directory and administrator-selected mounts. Its sole network listener is published on host loopback. `sudo ./deploy/update.sh` from a reviewed checkout rebuilds and restarts the installation. `CARGO_NET_OFFLINE=true` is available for fully cached Rust builds.
 
 Existing 0.2 Docker installations with legacy environment-based file roots remain compatible. To enable the new full-dashboard authorization, create `/etc/home-monitor/config.json` using the example and existing owner key, then migrate the file roots into `files`. The old `HOME_MONITOR_FILES` and `HOME_MONITOR_FILE_TOKEN` are fallback settings only when no config file exists.
 
@@ -76,11 +78,23 @@ Existing 0.2 Docker installations with legacy environment-based file roots remai
 
 Config changes take effect after restart. Validate the file with the binary's `check-config` subcommand first. For native installations `sudo /opt/home-monitor-native/home-monitor check-config`, then `sudo systemctl restart home-monitor-agent home-monitor-web`. For Docker installations use `sudo /opt/home-monitor-v2/home-monitor check-config`, restart the agent and recreate the installed Compose web service. `HOME_MONITOR_CONFIG` can point to an alternate file; `HOME_MONITOR_HISTORY_DAYS` is a compatibility override for retention.
 
+### Dashboard preferences and URL
+
+The owner can rename sensors, fans, disks, devices and interfaces in the dashboard. **Settings** controls section order, visibility, default section and the file manager's initial root. Preferences are persisted in the web service's writable state directory. A native install uses `/var/lib/home-monitor-ui`; the Docker container uses `/ui-state` mounted from `/var/lib/home-monitor-ui` by default. Existing configurations without `web.state_dir` use the service's `HOME_MONITOR_UI_STATE` environment setting. Administrator-owned collector, access and mount configuration remains in `config.json`.
+
+`web.base_path` defaults to `/`. Set it to `/server-monitor` to serve the dashboard, assets, API and terminal WebSocket under that prefix. An HTTP reverse proxy must preserve the prefix and support WebSocket upgrades. For Tailscale Serve with HTTPS enabled, for example:
+
+```sh
+sudo tailscale serve --bg --https=443 --set-path=/server-monitor http://127.0.0.1:19888/server-monitor
+```
+
+Open `https://<server-name>.<tailnet-name>.ts.net/server-monitor/`. Set `access.secure_cookie` to true for an HTTPS-only deployment, restart the web service and sign in again. Tailscale Serve requires the corresponding private-network HTTPS capability. Keep Funnel disabled for this dashboard.
+
 ### Owner and guests
 
 Create a separate random key file per person/agent using `openssl rand -hex 32`, owned by `root:home-monitor` with mode 0640, and add an entry in `access.keys`:
 
-- `owner`: all monitoring and configured file operations.
+- `owner`: monitoring, configured file operations, dashboard preferences and optional host management/terminal.
 - `viewer`: monitoring only.
 - `files_readonly`: monitoring and reading/downloading the configured roots.
 
@@ -90,7 +104,29 @@ A signed, expiring, host-only `HttpOnly; SameSite=Strict` cookie remembers the b
 
 By default, file access is disabled. Choose explicit non-root directories and their modes. For Docker, copy and edit `compose.files.example.yaml` to `/opt/home-monitor-v2/compose.files.yaml` to mount the selected directories; set the actual non-root UID/GID in `/opt/home-monitor-v2/.env`; set matching container paths in `files` in config. For native, the web service runs as `home-monitor-web`; grant that account only the permissions it needs and use a systemd service override with `ReadWritePaths` for explicit writable roots (or keep roots read-only). Keep credentials, Docker data, and the host root outside the shared paths.
 
-An owner can browse, preview small text files, download, upload (32 MiB per file), create folders, rename and delete files/empty directories. Uploads and renames refuse to overwrite existing files. All file endpoints require a permitted role. Path traversal and symlink following are rejected using descriptor-relative Linux file operations. Downloads use attachment headers; preview renders text as text. No privileged host API is exposed by the file manager.
+The file manager starts from a virtual home containing the administrator-configured roots, or the root selected in Settings. An owner can browse, preview small text files, download, upload (32 MiB per file), create folders, rename and delete files/empty directories. Uploads and renames refuse to overwrite existing files. All file endpoints require a permitted role. Path traversal and symlink following are rejected using descriptor-relative Linux file operations. Downloads use attachment headers; preview renders text as text.
+
+### Optional Bluetooth, Wi-Fi and terminal management
+
+Install only the features you need. The default installation monitors hardware and services without starting management brokers. Download the optional setup script from the release (Python 3 and systemd are needed to configure services).
+
+```sh
+curl -fL https://github.com/EltsinDS/home-monitor/releases/latest/download/home-monitor-enable-management.sh -o home-monitor-enable-management.sh
+curl -fL https://github.com/EltsinDS/home-monitor/releases/latest/download/home-monitor-enable-management.sh.sha256 -o home-monitor-enable-management.sh.sha256
+sha256sum -c home-monitor-enable-management.sh.sha256
+sudo bash home-monitor-enable-management.sh --terminal --bluetooth
+# For a host managed by wpa_supplicant, inspect the interface first:
+ip link
+sudo bash home-monitor-enable-management.sh --wifi-interface wlp2s0
+```
+
+From a source checkout, use `sudo bash deploy/enable-management.sh` with the same options. The script detects the installed native or Docker deployment, updates its administrator-owned management configuration and starts the requested brokers. To enable Wi-Fi, install `wpasupplicant`, `rfkill`, `iproute2` and `iputils-ping` (Ubuntu/Debian package names). The configured interface must have a working wpa_supplicant control socket. The Bluetooth option requires BlueZ and systemd's `busctl`.
+
+- Bluetooth can power adapters on/off, scan using a single adapter, and request pairing, connect or disconnect for known devices. Devices requiring passkey confirmation may need a local BlueZ pairing agent.
+- Wi-Fi can scan, show status, reconnect, switch between existing saved profiles and enable/disable its radio. Changes that would disconnect the active Wi-Fi require a live wired default route verified via a gateway ping. Create new saved profiles using the host's network configuration tools.
+- The terminal uses xterm.js with a real Linux PTY. It runs under a dedicated `home-monitor-terminal` account with its own workspace, no administrative groups and `NoNewPrivileges`. Its working directory is normally `/var/lib/home-monitor-terminal/workspace`. Grant selected project permissions with normal filesystem permissions or scoped ACLs. Terminal access is owner-only and limited to two sessions, each up to eight hours. Keep the terminal account out of sudo, Docker, LXD and other administrative groups. The owner can browse the terminal workspace in Files if an administrator explicitly adds it as a file root.
+
+The web service reaches the approved brokers over group-protected Unix sockets. The control broker uses validated fixed operations and no arbitrary shell commands. The terminal broker runs separately from the root collector and root control broker. To disable a feature, clear its corresponding `management` field in configuration, stop and disable the matching broker when unused, then restart or recreate the web service. Docker socket directory mounts are in `/opt/home-monitor-v2/compose.management.yaml`.
 
 ### History and resource maintenance
 
@@ -99,12 +135,15 @@ History is local JSON Lines on the configured disk, capped at 64 MiB per calenda
 ## Development and automation
 
 ```sh
+npm ci --prefix frontend --ignore-scripts
+npm run check --prefix frontend
+npm run build --prefix frontend
 cargo test --locked
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-The same binary has `agent` and `web` subcommands. For unprivileged Linux development set `HOME_MONITOR_DATA` to a directory you own, then run `cargo run -- agent` and `cargo run -- web` in two shells. The CI validates AMD64/ARM64 builds, tests, lint, dependency vulnerabilities and release binaries. [AGENTS.md](AGENTS.md), [llms.txt](llms.txt), and [API documentation](docs/API.md) describe conventions and stable agent discovery endpoints (`/api/info`, `/api/config/schema`, `/api/health`, `/api/snapshot`, `/api/history`).
+Build the UI with Node.js 26 (the resulting assets are embedded in the Rust binary). The browser fetches metrics from the same origin and loads the terminal module only when needed. For unprivileged Linux development set `HOME_MONITOR_DATA` to a directory you own, then run `cargo run -- agent` and `cargo run -- web` in two shells. The CI validates AMD64/ARM64 builds, tests, lint, dependency vulnerabilities and release binaries. [AGENTS.md](AGENTS.md), [llms.txt](llms.txt), and [API documentation](docs/API.md) describe conventions and stable agent discovery endpoints (`/api/info`, `/api/config/schema`, `/api/health`, `/api/snapshot`, `/api/history`).
 
 ## Troubleshooting sensors
 

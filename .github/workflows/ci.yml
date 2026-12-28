@@ -13,15 +13,24 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend --ignore-scripts && npm run check --prefix frontend && npm run build --prefix frontend
       - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - run: cargo +1.100.1 fmt --check
       - run: cargo +1.100.1 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.100.1 test --locked
-      - run: node --check static/app.js && node --check static/auth.js && node --check static/files.js && node --check static/i18n.js
       - run: docker build -t home-monitor:ci .
   audit:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
       - run: cargo install cargo-audit --version 0.23.0 --locked
       - run: cargo audit
+      - run: npm audit --prefix frontend --audit-level=high

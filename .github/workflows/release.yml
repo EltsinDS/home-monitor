@@ -20,7 +20,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: npm ci --prefix frontend --ignore-scripts && npm run check --prefix frontend && npm run build --prefix frontend
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup target add --toolchain 1.100.1 ${{ matrix.target }}
       - run: cargo +1.100.1 build --release --locked --target ${{ matrix.target }}
       - name: Verify static binary and missing optional collectors
@@ -53,7 +59,9 @@ jobs:
         run: |
           cp deploy/install-native.sh home-monitor-install.sh
           sha256sum home-monitor-install.sh > home-monitor-install.sh.sha256
-          gh release upload "$GITHUB_REF_NAME" home-monitor-install.sh home-monitor-install.sh.sha256 --repo "$GITHUB_REPOSITORY"
+          cp deploy/enable-management.sh home-monitor-enable-management.sh
+          sha256sum home-monitor-enable-management.sh > home-monitor-enable-management.sh.sha256
+          gh release upload "$GITHUB_REF_NAME" home-monitor-install.sh home-monitor-install.sh.sha256 home-monitor-enable-management.sh home-monitor-enable-management.sh.sha256 --repo "$GITHUB_REPOSITORY"
   native-install-smoke:
     needs: installer
     uses: ./.github/workflows/native-install-smoke.yml

@@ -18,6 +18,7 @@ pub struct Collectors {
     pub tailscale: bool,
     pub docker: bool,
     pub bluetooth: bool,
+    pub motherboard: bool,
 }
 impl Default for Collectors {
     fn default() -> Self {
@@ -31,6 +32,7 @@ impl Default for Collectors {
             tailscale: true,
             docker: true,
             bluetooth: true,
+            motherboard: true,
         }
     }
 }
@@ -108,6 +110,30 @@ pub struct CustomMetric {
 fn one() -> f64 {
     1.0
 }
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WebConfig {
+    pub base_path: String,
+    pub state_dir: Option<PathBuf>,
+}
+impl Default for WebConfig {
+    fn default() -> Self {
+        Self {
+            base_path: "/".into(),
+            state_dir: None,
+        }
+    }
+}
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Management {
+    pub control_socket: Option<PathBuf>,
+    pub terminal_socket: Option<PathBuf>,
+    pub bluetooth: bool,
+    pub wifi_interface: Option<String>,
+    pub terminal_cwd: Option<PathBuf>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct FanVisibility {
@@ -129,6 +155,8 @@ pub struct Config {
     pub history_days: u64,
     pub collectors: Collectors,
     pub fan_visibility: FanVisibility,
+    pub web: WebConfig,
+    pub management: Management,
     pub custom_metrics: Vec<CustomMetric>,
     pub access: Access,
     pub files: Vec<FileRoot>,
@@ -142,6 +170,8 @@ impl Default for Config {
             history_days: 2,
             collectors: Collectors::default(),
             fan_visibility: FanVisibility::default(),
+            web: WebConfig::default(),
+            management: Management::default(),
             custom_metrics: vec![],
             access: Access::default(),
             files: vec![],
@@ -192,6 +222,11 @@ impl Config {
         if let Ok(days) = std::env::var("HOME_MONITOR_HISTORY_DAYS") {
             config.history_days = days.parse()?;
         }
+        if config.web.state_dir.is_none() {
+            config.web.state_dir = std::env::var_os("HOME_MONITOR_UI_STATE")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from);
+        }
         config.validate()?;
         Ok(config)
     }
@@ -204,6 +239,36 @@ impl Config {
             || !(1..=90).contains(&self.access.session_days)
         {
             return Err("Invalid sampling_seconds, history_days or session_days".into());
+        }
+        let base = &self.web.base_path;
+        if base != "/"
+            && (!base.starts_with('/')
+                || base.ends_with('/')
+                || base.len() > 128
+                || base[1..].split('/').any(|p| !valid_id(p)))
+        {
+            return Err(
+                "Invalid web.base_path; use / or /path, with ASCII letters, numbers, '-' and '_'"
+                    .into(),
+            );
+        }
+        for path in [
+            &self.web.state_dir,
+            &self.management.control_socket,
+            &self.management.terminal_socket,
+            &self.management.terminal_cwd,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !path.is_absolute() {
+                return Err("Web state and management paths must be absolute".into());
+            }
+        }
+        if let Some(iface) = &self.management.wifi_interface
+            && (!valid_id(iface) || iface.len() > 15)
+        {
+            return Err("Invalid Wi-Fi interface name".into());
         }
         if self.custom_metrics.len() > 64 || self.files.len() > 32 || self.access.keys.len() > 32 {
             return Err(

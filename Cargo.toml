@@ -1,16 +1,18 @@
 [package]
 name = "home-monitor"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 description = "A lightweight self-hosted Linux monitoring and file-management dashboard"
 
 [dependencies]
-axum = "=0.8.9"
+axum = { version = "=0.8.9", features = ["ws"] }
 libc = "0.2"
+include_dir = "0.7"
+portable-pty = "0.9"
 hmac = "0.13"
 sha2 = "0.11"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "=1.55.0", features = ["macros", "rt-multi-thread", "net", "time", "fs", "process", "io-util", "signal", "sync"] }

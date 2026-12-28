@@ -1,14 +1,14 @@
 use crate::{
     auth::{self, Auth},
     config::Config,
-    files, history, now,
+    files, history, management, now, settings, terminal,
 };
 use axum::{
     Json, Router,
-    extract::{Query, Request, State},
+    extract::{Path as AxumPath, Query, Request, State},
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Response},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use serde::Deserialize;
@@ -69,32 +69,44 @@ async fn headers(request: Request, next: Next) -> Response {
     h.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"));
     response
 }
-async fn index() -> Html<&'static str> {
-    Html(include_str!("../static/index.html"))
+static UI: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/frontend/dist");
+async fn index() -> Response {
+    match UI.get_file("index.html") {
+        Some(file) => (
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            file.contents(),
+        )
+            .into_response(),
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
-async fn styles() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        include_str!("../static/style.css"),
-    )
-}
-async fn script() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../static/app.js"),
-    )
-}
-async fn files_script() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../static/files.js"),
-    )
+async fn asset(AxumPath(path): AxumPath<String>) -> Response {
+    let name = format!("assets/{path}");
+    let Some(file) = UI.get_file(&name) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let content_type = match path.rsplit('.').next() {
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("woff2") => "font/woff2",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        _ => "application/octet-stream",
+    };
+    ([(header::CONTENT_TYPE, content_type)], file.contents()).into_response()
 }
 
 async fn info(State(state): State<Web>) -> Json<serde_json::Value> {
-    Json(
-        serde_json::json!({"name":"Home Monitor","version":env!("CARGO_PKG_VERSION"),"api_version":1,"access_required":state.config.access.required,"configuration_schema":"/api/config/schema","documentation":"https://github.com/EltsinDS/home-monitor","health":"/api/health","snapshot":"/api/snapshot","history":"/api/history"}),
-    )
+    let base = state.config.web.base_path.trim_end_matches('/');
+    let endpoint = |path: &str| format!("{base}/{path}");
+    Json(serde_json::json!({
+        "name":"Home Monitor","version":env!("CARGO_PKG_VERSION"),"api_version":1,
+        "access_required":state.config.access.required,"base_path":state.config.web.base_path,
+        "configuration_schema":endpoint("api/config/schema"),
+        "documentation":"https://github.com/EltsinDS/home-monitor",
+        "health":endpoint("api/health"),"snapshot":endpoint("api/snapshot"),
+        "history":endpoint("api/history"),"settings":endpoint("api/settings")
+    }))
 }
 async fn health(State(state): State<Web>) -> Response {
     let data = tokio::fs::read(state.dir.join("snapshot.json"))
@@ -120,24 +132,11 @@ async fn llms() -> impl IntoResponse {
         include_str!("../llms.txt"),
     )
 }
-async fn i18n() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../static/i18n.js"),
-    )
-}
-async fn auth_script() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../static/auth.js"),
-    )
-}
-
 pub async fn run(
     dir: PathBuf,
     config: Config,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let access = Auth::load(&config.access)?;
+    let access = Auth::load_scoped(&config.access, &config.web.base_path)?;
     let file_roots = config.files.clone();
     let state = Web {
         dir,
@@ -153,21 +152,47 @@ pub async fn run(
             access.clone(),
             auth::monitor_guard,
         ));
+    let base = state.config.web.base_path.clone();
     let app = Router::new()
         .route("/", get(index))
-        .route("/assets/style.css", get(styles))
-        .route("/assets/app.js", get(script))
-        .route("/assets/files.js", get(files_script))
-        .route("/assets/i18n.js", get(i18n))
-        .route("/assets/auth.js", get(auth_script))
+        .route("/assets/{*path}", get(asset))
         .route("/api/info", get(info))
         .route("/api/config/schema", get(schema))
         .route("/llms.txt", get(llms))
-        .with_state(state)
+        .with_state(state.clone())
         .merge(protected)
         .merge(auth::router(access.clone()))
-        .merge(files::router(file_roots, access))
-        .layer(middleware::from_fn(headers));
+        .merge(files::router(file_roots, access.clone()))
+        .merge(settings::router(state.config.clone(), access.clone()))
+        .merge(management::router(&state.config, access.clone()))
+        .merge(terminal::router(&state.config, access));
+    let app = if base == "/" {
+        app
+    } else {
+        let redirect = format!("{base}/");
+        let root_redirect = redirect.clone();
+        let exact = base.clone();
+        Router::new()
+            .route(
+                "/",
+                get(move || async move { axum::response::Redirect::temporary(&root_redirect) }),
+            )
+            .route(&redirect, get(index))
+            .nest(&base, app)
+            .layer(middleware::from_fn(move |request: Request, next: Next| {
+                let exact = exact.clone();
+                let redirect = redirect.clone();
+                async move {
+                    if request.uri().path() == exact && request.method() == axum::http::Method::GET
+                    {
+                        axum::response::Redirect::temporary(&redirect).into_response()
+                    } else {
+                        next.run(request).await
+                    }
+                }
+            }))
+    };
+    let app = app.layer(middleware::from_fn(headers));
     let bind = std::env::var("HOME_MONITOR_BIND").unwrap_or_else(|_| "127.0.0.1:19888".into());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     println!("Home Monitor listening on {bind}");

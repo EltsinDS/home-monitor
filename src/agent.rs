@@ -299,6 +299,74 @@ fn fans(
     }
     (result, controls)
 }
+/// Expose motherboard channels by their kernel labels. Auxiliary/voltage mappings are often board-specific.
+fn motherboard(hwmon: &[PathBuf], metrics: &mut Metrics) -> Vec<Value> {
+    let mut result = Vec::new();
+    for sensor in hwmon {
+        let name = read(sensor.join("name")).unwrap_or_default();
+        if !(name.starts_with("nct")
+            || name.starts_with("it87")
+            || name.starts_with("asus")
+            || name.starts_with("gigabyte")
+            || name.starts_with("w836")
+            || name.starts_with("w837"))
+        {
+            continue;
+        }
+        let device = fs::canonicalize(sensor.join("device"))
+            .ok()
+            .map(|p| basename(&p))
+            .unwrap_or_else(|| basename(sensor));
+        for path in children(sensor) {
+            let file = basename(&path);
+            let Some(channel) = file.strip_suffix("_input") else {
+                continue;
+            };
+            let (kind, unit, scale) = if channel
+                .strip_prefix("temp")
+                .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+            {
+                ("temperature", "°C", 0.001)
+            } else if channel
+                .strip_prefix("in")
+                .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+            {
+                ("voltage", "V", 0.001)
+            } else {
+                continue;
+            };
+            let id = format!("{name}.{device}.{channel}");
+            let label =
+                read(sensor.join(format!("{channel}_label"))).unwrap_or_else(|| channel.to_owned());
+            let value = number(&path).map(|v| v * scale);
+            let alarm = number(sensor.join(format!("{channel}_alarm"))).map(|v| v != 0.0);
+            // Raw channels need board-specific mapping; do not identify an auxiliary input as a component.
+            let verified = kind == "temperature"
+                && [
+                    "CPUTIN",
+                    "CPU",
+                    "CPU Temperature",
+                    "Motherboard",
+                    "System",
+                    "MB",
+                ]
+                .iter()
+                .any(|v| label.eq_ignore_ascii_case(v));
+            result.push(json!({"id":id,"sensor":name,"label":label,"kind":kind,"unit":unit,"value":metric(metrics,format!("board.{id}"),value),"alarm":alarm,"verified":verified}));
+        }
+    }
+    result
+}
+async fn docker_networks() -> Value {
+    let Some(text) = command("docker", &["network", "ls", "--format", "{{json .}}"]).await else {
+        return Value::Null;
+    };
+    let list: Vec<_> = json_lines(&text)
+        .iter()
+        .map(|v| fields(v, &["ID", "Name", "Driver", "Scope"]))
+        .collect();
+    json!(list)
+}
 fn disk_counters() -> HashMap<String, (u64, u64, u64)> {
     read("/proc/diskstats")
         .unwrap_or_default()
@@ -521,7 +589,7 @@ async fn gpus(metrics: &mut Metrics) -> Vec<Value> {
             }
         }
         let key = format!("gpu.{name}");
-        result.push(json!({"id":name,"model":model,"usage":metric(metrics,format!("{key}.usage"),usage),"temperature":metric(metrics,format!("{key}.temperature"),temperature)}));
+        result.push(json!({"id":name,"model":model,"driver":fs::canonicalize(device.join("driver")).ok().map(|p|basename(&p)),"usage":metric(metrics,format!("{key}.usage"),usage),"temperature":metric(metrics,format!("{key}.temperature"),temperature)}));
     }
     // NVIDIA compute-only devices may have no DRM card.
     for line in nvidia.lines() {
@@ -550,9 +618,10 @@ async fn network(
     elapsed: Option<f64>,
     metrics: &mut Metrics,
 ) -> Value {
-    let (addresses, routes) = tokio::join!(
+    let (addresses, routes, links) = tokio::join!(
         command_json("ip", &["-j", "addr", "show"]),
-        command_json("ip", &["-j", "-4", "route", "show", "default"])
+        command_json("ip", &["-j", "-4", "route", "show", "default"]),
+        command_json("ip", &["-d", "-j", "link", "show"])
     );
     let mut interfaces = Vec::new();
     let mut names: Vec<_> = new.net.keys().filter(|n| n.as_str() != "lo").collect();
@@ -577,8 +646,28 @@ async fn network(
             .filter_map(|a| a["local"].as_str())
             .collect();
         let state = read(Path::new("/sys/class/net").join(name).join("operstate"));
+        let sys = Path::new("/sys/class/net").join(name);
+        let kind = links
+            .as_ref()
+            .and_then(Value::as_array)
+            .and_then(|a| a.iter().find(|i| i["ifname"] == name.as_str()))
+            .and_then(|i| i["linkinfo"]["info_kind"].as_str())
+            .unwrap_or_default();
+        let group = if name == "tailscale0"
+            || ["tun", "wireguard", "vti", "vti6", "gre", "ip6gre"].contains(&kind)
+        {
+            "vpn"
+        } else if sys.join("wireless").exists() || sys.join("phy80211").exists() {
+            "wifi"
+        } else if sys.join("device").exists() {
+            "ethernet"
+        } else if name == "docker0" || kind == "veth" || name.starts_with("br-") {
+            "container"
+        } else {
+            "virtual"
+        };
         let key = format!("net.{name}");
-        interfaces.push(json!({"id":name,"state":state,"addresses":ips,"rx":metric(metrics,format!("{key}.rx"),rate.map(|r|r.0)),"tx":metric(metrics,format!("{key}.tx"),rate.map(|r|r.1)),"rx_bytes":rx,"tx_bytes":tx}));
+        interfaces.push(json!({"id":name,"kind":kind,"group":group,"state":state,"addresses":ips,"rx":metric(metrics,format!("{key}.rx"),rate.map(|r|r.0)),"tx":metric(metrics,format!("{key}.tx"),rate.map(|r|r.1)),"rx_bytes":rx,"tx_bytes":tx}));
     }
     let default_route = routes
         .as_ref()
@@ -800,7 +889,12 @@ pub async fn run(
         }
         let mut gpu_metrics = Metrics::new();
         let mut network_metrics = Metrics::new();
-        let (gpu_data, network_data, tail, containers, bluetooth_data) = tokio::join!(
+        let motherboard_data = if enabled.motherboard {
+            motherboard(&hwmon, &mut metrics)
+        } else {
+            Vec::new()
+        };
+        let (gpu_data, network_data, tail, containers, bluetooth_data, docker_net) = tokio::join!(
             async {
                 if enabled.gpu {
                     gpus(&mut gpu_metrics).await
@@ -835,6 +929,13 @@ pub async fn run(
                 } else {
                     Value::Null
                 }
+            },
+            async {
+                if enabled.docker {
+                    docker_networks().await
+                } else {
+                    Value::Null
+                }
             }
         );
         metrics.extend(gpu_metrics);
@@ -853,9 +954,9 @@ pub async fn run(
           "network":status(enabled.network,network_data["interfaces"].as_array().is_some_and(|a|!a.is_empty()),false),
           "tailscale":status(enabled.tailscale,!tail.is_null(),tail["state"]!="Running"),
           "docker":status(enabled.docker,!containers.is_null(),containers.as_array().is_some_and(|a|a.iter().any(|d|d["State"]=="running"&&d["MemUsage"].is_null()))),
-          "bluetooth":status(enabled.bluetooth,bluetooth_data["state"]=="ok",false)
+          "bluetooth":status(enabled.bluetooth,bluetooth_data["state"]=="ok",false),"motherboard":status(enabled.motherboard,!motherboard_data.is_empty(),false)
         });
-        let snapshot = json!({"timestamp":timestamp,"hostname":read("/proc/sys/kernel/hostname"),"kernel":read("/proc/sys/kernel/osrelease"),"cpu":cpu,"memory":memory,"gpus":gpu_data,"fans":fans,"fan_controls":fan_controls,"disks":disks,"network":network_data,"tailscale":tail,"containers":containers,"bluetooth":bluetooth_data,"custom_metrics":custom,"collectors":states,"sampling_seconds":config.sampling_seconds,"history_days":config.history_days});
+        let snapshot = json!({"timestamp":timestamp,"hostname":read("/proc/sys/kernel/hostname"),"kernel":read("/proc/sys/kernel/osrelease"),"cpu":cpu,"memory":memory,"gpus":gpu_data,"fans":fans,"fan_controls":fan_controls,"motherboard":motherboard_data,"disks":disks,"network":network_data,"tailscale":tail,"containers":containers,"docker_networks":docker_net,"bluetooth":bluetooth_data,"custom_metrics":custom,"collectors":states,"sampling_seconds":config.sampling_seconds,"history_days":config.history_days});
         if let Err(e) = history::write_snapshot(&dir, &snapshot, &Sample { timestamp, metrics }) {
             eprintln!("write metrics: {e}");
         }

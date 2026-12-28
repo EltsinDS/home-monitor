@@ -1,0 +1,24 @@
+{
+  "name": "home-monitor-ui",
+  "private": true,
+  "version": "0.4.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "svelte": "5.63.0",
+    "uplot": "1.6.32"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "@tsconfig/svelte": "5.0.9",
+    "svelte-check": "4.8.2",
+    "typescript": "5.9.3",
+    "vite": "8.4.6"
+  }
+}

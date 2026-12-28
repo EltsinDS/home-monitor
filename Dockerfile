@@ -1,8 +1,15 @@
+FROM node:26-bookworm-slim AS ui
+WORKDIR /ui
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY frontend/ ./
+RUN npm run check && npm run build
+
 FROM rust:1.100.1-slim-bookworm AS build
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
-COPY static ./static
+COPY --from=ui /ui/dist ./frontend/dist
 COPY docs ./docs
 COPY llms.txt ./llms.txt
 ARG CARGO_NET_OFFLINE=false

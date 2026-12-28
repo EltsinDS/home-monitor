@@ -32,6 +32,7 @@ pub struct Auth {
     required: bool,
     session_days: u64,
     secure: bool,
+    cookie_path: String,
     secrets: Vec<Secret>,
     failed: Mutex<VecDeque<Instant>>,
 }
@@ -88,6 +89,12 @@ pub fn csrf(headers: &HeaderMap) -> bool {
 
 impl Auth {
     pub fn load(access: &Access) -> Result<Arc<Self>, Box<dyn std::error::Error + Send + Sync>> {
+        Self::load_scoped(access, "/")
+    }
+    pub fn load_scoped(
+        access: &Access,
+        base_path: &str,
+    ) -> Result<Arc<Self>, Box<dyn std::error::Error + Send + Sync>> {
         let mut secrets = Vec::new();
         for key in &access.keys {
             let token = fs::read_to_string(&key.file)
@@ -115,13 +122,20 @@ impl Auth {
             required: access.required,
             session_days: access.session_days,
             secure: access.secure_cookie,
+            cookie_path: if base_path == "/" {
+                "/".into()
+            } else {
+                format!("{base_path}/")
+            },
             secrets,
             failed: Mutex::new(VecDeque::new()),
         }))
     }
     fn cookie_name(&self) -> &str {
-        if self.secure {
+        if self.secure && self.cookie_path == "/" {
             "__Host-hm_session"
+        } else if self.secure {
+            "__Secure-hm_session"
         } else {
             "hm_session"
         }
@@ -184,9 +198,10 @@ impl Auth {
     }
     fn cookie(&self, value: &str, max_age: Option<u64>) -> HeaderValue {
         let mut cookie = format!(
-            "{}={}; Path=/; HttpOnly; SameSite=Strict",
+            "{}={}; Path={}; HttpOnly; SameSite=Strict",
             self.cookie_name(),
-            value
+            value,
+            self.cookie_path
         );
         if self.secure {
             cookie.push_str("; Secure");
@@ -195,6 +210,18 @@ impl Auth {
             cookie.push_str(&format!("; Max-Age={age}"));
         }
         HeaderValue::from_str(&cookie).expect("session cookie uses ASCII")
+    }
+    fn clear_legacy_cookie(&self, response: &mut Response) {
+        // Existing HTTP installs used a root-scoped cookie. Clear it when moving
+        // to a subpath so signing out cannot reveal the older session again.
+        if !self.secure && self.cookie_path != "/" {
+            response.headers_mut().append(
+                header::SET_COOKIE,
+                HeaderValue::from_static(
+                    "hm_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
+                ),
+            );
+        }
     }
     fn admit_attempt(&self) -> bool {
         let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
@@ -253,6 +280,7 @@ async fn login(
         header::SET_COOKIE,
         auth.cookie(&value, input.remember.then_some(seconds)),
     );
+    auth.clear_legacy_cookie(&mut response);
     response
 }
 async fn session(State(auth): State<Arc<Auth>>, headers: HeaderMap) -> Json<serde_json::Value> {
@@ -266,6 +294,7 @@ async fn logout(State(auth): State<Arc<Auth>>, headers: HeaderMap) -> Response {
     response
         .headers_mut()
         .insert(header::SET_COOKIE, auth.cookie("", Some(0)));
+    auth.clear_legacy_cookie(&mut response);
     response
 }
 pub async fn monitor_guard(
@@ -292,10 +321,11 @@ mod tests {
     use super::*;
     #[test]
     fn signed_session_validated() {
-        let auth = Auth {
+        let mut auth = Auth {
             required: true,
             session_days: 30,
             secure: true,
+            cookie_path: "/".into(),
             secrets: vec![
                 Secret {
                     id: "owner".into(),
@@ -324,5 +354,24 @@ mod tests {
                 .contains("HttpOnly; SameSite=Strict; Secure")
         );
         assert!(!auth.monitoring_allowed(&HeaderMap::new()));
+        auth.secure = false;
+        auth.cookie_path = "/server-monitor/".into();
+        let mut response = Json(json!({"ok":true})).into_response();
+        response
+            .headers_mut()
+            .insert(header::SET_COOKIE, auth.cookie("", Some(0)));
+        auth.clear_legacy_cookie(&mut response);
+        let cookies: Vec<_> = response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap())
+            .collect();
+        assert!(
+            cookies
+                .iter()
+                .any(|cookie| cookie.contains("Path=/server-monitor/;"))
+        );
+        assert!(cookies.iter().any(|cookie| cookie.contains("Path=/;")));
     }
 }

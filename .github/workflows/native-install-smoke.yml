@@ -11,7 +11,7 @@ on:
         description: Published release tag
         type: string
         required: true
-        default: v0.3.1
+        default: v0.4.0
 permissions:
   contents: read
 jobs:
@@ -61,6 +61,12 @@ jobs:
               except OSError:time.sleep(1)
           else:raise SystemExit('Native collector not ready')
           assert health['state']=='ok'
+          with browser.open(base+'/api/settings',timeout=3) as r: settings=json.load(r)
+          assert settings['editable']
+          prefs=settings['preferences']
+          prefs['aliases']['smoke']='Saved on server'
+          req=urllib.request.Request(base+'/api/settings',data=json.dumps(prefs).encode(),headers={'Content-Type':'application/json','X-Home-Monitor-Request':'1'},method='PUT')
+          with browser.open(req,timeout=3) as r: assert json.load(r)['aliases']['smoke']=='Saved on server'
           subprocess.run(['systemctl','restart','home-monitor-web.service'],check=True)
           for i in range(15):
               try:
@@ -69,8 +75,35 @@ jobs:
               except OSError:time.sleep(1)
           else:raise SystemExit('Native web did not restart')
           assert session['authenticated'] and session['role']=='owner'
-          print('Native install, services, authorization, health and session persistence verified')
+          with browser.open(base+'/api/settings',timeout=3) as r: assert json.load(r)['preferences']['aliases']['smoke']=='Saved on server'
+          print('Native install, services, authorization, health, session and preferences persistence verified')
+          PY
+      - name: Enable the optional terminal broker and verify its isolation
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          base="https://github.com/EltsinDS/home-monitor/releases/download/$VERSION"
+          curl --proto '=https' --tlsv1.2 -fsSL "$base/home-monitor-enable-management.sh" -o home-monitor-enable-management.sh
+          curl --proto '=https' --tlsv1.2 -fsSL "$base/home-monitor-enable-management.sh.sha256" -o home-monitor-enable-management.sh.sha256
+          sha256sum --check home-monitor-enable-management.sh.sha256
+          sudo bash home-monitor-enable-management.sh --terminal
+          sudo systemctl is-active home-monitor-terminal home-monitor-web
+          sudo -u home-monitor-terminal test ! -r /etc/home-monitor/file-token
+          sudo python3 - <<'PY'
+          import json, pathlib, time, urllib.request
+          token=pathlib.Path('/etc/home-monitor/file-token').read_text().strip()
+          headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'}
+          base='http://127.0.0.1:19891'
+          for i in range(20):
+              try:
+                  request=urllib.request.Request(base+'/api/terminal/ticket',data=b'{}',headers=headers,method='POST')
+                  with urllib.request.urlopen(request,timeout=3) as r: ticket=json.load(r)['ticket']
+                  break
+              except OSError: time.sleep(1)
+          else: raise SystemExit('Terminal broker not ready')
+          assert len(ticket)==64
+          print('Owner-only terminal broker available and isolated from owner key')
           PY
       - name: Stop native services
         if: always()
-        run: sudo systemctl stop home-monitor-agent home-monitor-web || true
+        run: sudo systemctl stop home-monitor-terminal home-monitor-agent home-monitor-web || true

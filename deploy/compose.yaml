@@ -7,11 +7,13 @@ services:
     environment:
       HOME_MONITOR_DATA: /data
       HOME_MONITOR_BIND: 0.0.0.0:19888
+      HOME_MONITOR_UI_STATE: /ui-state
     ports:
       - "127.0.0.1:${HOME_MONITOR_PORT:-19888}:19888"
     volumes:
       - ${HOME_MONITOR_HOST_DATA:-/var/lib/home-monitor}:/data:ro
       - /etc/home-monitor:/etc/home-monitor:ro
+      - ${HOME_MONITOR_UI_STATE:-/var/lib/home-monitor-ui}:/ui-state:rw
     read_only: true
     cap_drop: [ALL]
     security_opt:

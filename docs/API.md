@@ -1,6 +1,6 @@
 # Home Monitor API v1
 
-All paths are relative to the configured private HTTP origin. The application returns JSON with `Cache-Control: no-store`; no third-party browser services are required. The server reports its software/API version in the public discovery endpoint.
+All paths below are relative to the configured private HTTP origin and its optional `web.base_path`. If the base path is `/server-monitor`, use `/server-monitor/api/info`. Discovery returns origin-relative endpoint paths with that prefix. The application returns JSON with `Cache-Control: no-store`; no third-party browser services are required. The server reports its software/API version in the public discovery endpoint.
 
 | Method | Path | Access / purpose |
 | --- | --- | --- |
@@ -18,6 +18,11 @@ All paths are relative to the configured private HTTP origin. The application re
 | GET | `/api/files/download?root=projects&path=file.txt` | Owner or files_readonly; streaming attachment |
 | POST | `/api/files/operation` | Owner, writable root; JSON `{root,path,operation,name,new_name?}`; mkdir/rename/delete |
 | PUT | `/api/files/upload?root=projects&path=&name=file.txt` | Owner, writable root; raw body <=32 MiB, no overwrite |
+| GET | `/api/settings` | Monitoring access; preferences, editability and optional management availability |
+| PUT | `/api/settings` | Owner; replace preferences with matching revision |
+| POST | `/api/manage` | Owner; typed host management request |
+| POST | `/api/terminal/ticket` | Owner; one-time 30-second WebSocket ticket |
+| GET | `/api/terminal/ws?ticket=...` | Owner; WebSocket upgrade using a fresh ticket |
 
 ## Authorization
 
@@ -27,11 +32,33 @@ Use `Authorization: Bearer <access-key>` for an agent, CLI, or other non-browser
 
 - `timestamp`: Unix seconds of last collection; `sampling_seconds` and `history_days` describe the configured schedule.
 - `collectors`: keyed map of feature status objects. `state` is `ok`, `partial`, `unavailable` or `disabled`. Unavailable individual measurements are JSON `null`. The service continues collecting other metrics even if optional programs or hardware are missing.
-- `cpu`, `memory`, `gpus`, `disks`, `fans`, `fan_controls`, `network`, `tailscale`, `containers`, `bluetooth`, `custom_metrics`: current values discovered at runtime. Optional disabled or missing services may be `null`; collections may be empty.
+- `cpu`, `memory`, `gpus`, `disks`, `fans`, `fan_controls`, `network`, `tailscale`, `containers`, `docker_networks`, `bluetooth`, `motherboard`, `custom_metrics`: current values discovered at runtime. Optional disabled or missing services may be `null`; collections may be empty. Motherboard metrics use `board.<id>` series keys. Raw channels may be electrically unused or require board-specific interpretation.
 - Capacity uses bytes, disk throughput bytes/s, network throughput bits/s, temperatures °C, fan speed RPM and usage percent. Bluetooth battery uses percentage, if exposed by BlueZ.
 - `custom_metrics` entries have `id`, `label`, `unit`, `value`, `chart_max`, `state`. History uses `custom.<id>` as the series key.
 
 History is `{start, end, step, series}`. Each series maps a stable metric ID to arrays of `[timestamp, value]`. Unavailable observations are absent; graphs show gaps. Common keys include `cpu.usage`, `cpu.temperature`, `memory.usage`, `gpu.<id>.temperature`, `disk.<device>.read`, `net.<interface>.rx`, `fan.<id>.rpm`, and `custom.<id>`.
+
+## Dashboard preferences
+
+`GET /api/settings` returns `preferences` (revision, default_section, sections, file_start_root and aliases), `editable`, `management`, and `base_path`. Use the latest preferences with `PUT /api/settings`; the server increments the revision and returns the saved document. HTTP 409 means another client has saved a newer revision. Section IDs are overview, hardware, network, devices, containers, files, terminal and settings. The Settings section and at least one monitoring section must remain enabled. The owner may select a configured file root or null (virtual home). Aliases map stable metric UI keys such as `fan:<id>`, `disk:<id>`, `gpu:<id>` to display labels. Server-side preferences are shared with authorized clients and stored separately from administrator configuration.
+
+## Host management
+
+The optional `POST /api/manage` accepts typed JSON actions. All require an owner key or owner cookie with the request header. Examples:
+
+```json
+{"action":"wifi_status"}
+```
+```json
+{"action":"wifi_connect","network_id":0}
+```
+```json
+{"action":"bluetooth_power","adapter":"hci0","enabled":true}
+```
+
+Available Wi-Fi actions: wifi_status, wifi_scan, wifi_radio (enabled), wifi_connect (network_id), wifi_disconnect, wifi_reconnect. Bluetooth actions: bluetooth_power (adapter, enabled), bluetooth_scan (adapter), bluetooth_pair, bluetooth_connect, bluetooth_disconnect (adapter and address in MAC format). Replies are `{ok, code, data}`. Unavailable or disabled features return explicit errors, and disruptive Wi-Fi actions return `wired_fallback_required` without a verified wired default route.
+
+For the owner terminal, POST an empty JSON object to `/api/terminal/ticket`, then connect to `/api/terminal/ws?ticket=<ticket>` with the owner cookie (or bearer key for non-browser clients). The ticket is single-use, valid for 30 seconds. Access keys must never appear in a URL. Binary WebSocket messages carry UTF-8/terminal bytes in both directions. Text messages from the client carry a JSON array `[columns, rows]`; server text messages report broker errors. Up to two simultaneous sessions, with bounded frames and eight-hour session lifetimes.
 
 ## Configuration
 

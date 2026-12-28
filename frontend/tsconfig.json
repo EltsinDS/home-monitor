@@ -1,0 +1,1 @@
+{"extends":"@tsconfig/svelte/tsconfig.json","compilerOptions":{"target":"ES2022","strict":true,"moduleResolution":"bundler","verbatimModuleSyntax":true,"types":["svelte","vite/client"]},"include":["src/**/*.ts","src/**/*.svelte","vite.config.ts"]}

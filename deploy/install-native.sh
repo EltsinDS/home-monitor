@@ -5,7 +5,7 @@ if [[ $(id -u) != 0 ]]; then echo 'Run with sudo.' >&2; exit 1; fi
 if [[ $(uname -s) != Linux ]] || ! command -v systemctl >/dev/null; then echo 'Linux with systemd is required.' >&2; exit 1; fi
 for cmd in curl sha256sum install groupadd useradd getent od tr; do command -v "$cmd" >/dev/null || { echo "Install $cmd first." >&2; exit 1; }; done
 case $(uname -m) in x86_64|amd64) arch=amd64;; aarch64|arm64) arch=arm64;; *) echo 'Supported architectures: amd64, arm64.' >&2; exit 1;; esac
-version=${HOME_MONITOR_VERSION:-v0.3.1}
+version=${HOME_MONITOR_VERSION:-v0.4.0}
 [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid release version.' >&2; exit 1; }
 base="https://github.com/EltsinDS/home-monitor/releases/download/$version"
 data=${HOME_MONITOR_HOST_DATA:-/var/lib/home-monitor}
@@ -29,7 +29,6 @@ if ! id home-monitor-web >/dev/null 2>&1; then useradd --system --gid home-monit
 install -d -o root -g home-monitor -m 0750 /etc/home-monitor "$data"
 install -d -o root -g root -m 0755 /opt/home-monitor-native
 install -o root -g root -m 0755 "$work/$asset" /opt/home-monitor-native/home-monitor.new
-mv -f /opt/home-monitor-native/home-monitor.new /opt/home-monitor-native/home-monitor
 if [[ ! -e /etc/home-monitor/config.json ]]; then
   if [[ ! -s /etc/home-monitor/file-token ]]; then (umask 027; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > /etc/home-monitor/file-token; printf '\n' >> /etc/home-monitor/file-token); fi
   chown root:home-monitor /etc/home-monitor/file-token; chmod 0640 /etc/home-monitor/file-token
@@ -40,12 +39,15 @@ if [[ ! -e /etc/home-monitor/config.json ]]; then
   "sampling_seconds": 5,
   "history_days": 2,
   "access": {"required": true, "session_days": 30, "secure_cookie": false, "keys": [{"id": "owner", "role": "owner", "file": "/etc/home-monitor/file-token"}]},
+  "web": {"base_path": "/", "state_dir": "/var/lib/home-monitor-ui"},
+  "management": {},
   "files": []
 }
 JSON
   chown root:home-monitor /etc/home-monitor/config.json; chmod 0640 /etc/home-monitor/config.json
 fi
-/opt/home-monitor-native/home-monitor check-config
+/opt/home-monitor-native/home-monitor.new check-config
+mv -f /opt/home-monitor-native/home-monitor.new /opt/home-monitor-native/home-monitor
 printf 'DATA=%s\nPORT=%s\n' "$data" "$port" > /etc/home-monitor/native.env
 chmod 0640 /etc/home-monitor/native.env
 cat > /etc/systemd/system/home-monitor-agent.service <<UNIT
@@ -84,9 +86,12 @@ RequiresMountsFor=$data
 [Service]
 User=home-monitor-web
 Group=home-monitor
+StateDirectory=home-monitor-ui
+StateDirectoryMode=0750
 UMask=0077
 Environment=HOME_MONITOR_DATA=$data
 Environment=HOME_MONITOR_BIND=127.0.0.1:$port
+Environment=HOME_MONITOR_UI_STATE=/var/lib/home-monitor-ui
 ExecStart=/opt/home-monitor-native/home-monitor web
 Restart=on-failure
 RestartSec=5
@@ -107,4 +112,7 @@ UNIT
 systemctl daemon-reload
 systemctl enable home-monitor-agent.service home-monitor-web.service
 systemctl restart home-monitor-agent.service home-monitor-web.service
+for optional in home-monitor-control.service home-monitor-terminal.service; do
+  if systemctl is-enabled "$optional" >/dev/null 2>&1; then systemctl restart "$optional"; fi
+done
 printf 'Home Monitor: http://127.0.0.1:%s/\nOwner key: sudo cat /etc/home-monitor/file-token\n' "$port"

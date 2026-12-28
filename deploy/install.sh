@@ -48,14 +48,23 @@ if [[ ! -e "$existing_config" ]]; then
   umask 027
   printf 'HOME_MONITOR_HOST_DATA=%s\nHOME_MONITOR_DATA_GID=%s\nHOME_MONITOR_PORT=%s\nHOME_MONITOR_UID=65534\nHOME_MONITOR_GID=65534\n' "$data_dir" "$(getent group home-monitor | cut -d: -f3)" "$port" > "$existing_config"
 fi
+ui_state=$(sed -n 's/^HOME_MONITOR_UI_STATE=//p' "$existing_config")
+ui_state=${ui_state:-/var/lib/home-monitor-ui}
+web_uid=$(sed -n 's/^HOME_MONITOR_UID=//p' "$existing_config")
+web_gid=$(sed -n 's/^HOME_MONITOR_GID=//p' "$existing_config")
+install -d -o "${web_uid:-65534}" -g "${web_gid:-65534}" -m 0750 "$ui_state"
 sed "s|@DATA_DIR@|$data_dir|g" deploy/home-monitor-agent.service.in > /etc/systemd/system/home-monitor-agent.service
 chmod 0644 /etc/systemd/system/home-monitor-agent.service
 systemctl daemon-reload
 systemctl enable home-monitor-agent.service
 systemctl restart home-monitor-agent.service
+for optional in home-monitor-control.service home-monitor-terminal.service; do
+  if systemctl is-enabled "$optional" >/dev/null 2>&1; then systemctl restart "$optional"; fi
+done
 cd /opt/home-monitor-v2
 compose=(docker compose --project-name home-monitor-v2 -f compose.yaml)
 if [[ -f compose.files.yaml ]]; then compose+=(-f compose.files.yaml); fi
+if [[ -f compose.management.yaml ]]; then compose+=(-f compose.management.yaml); fi
 "${compose[@]}" up -d --force-recreate
 printf 'Home Monitor: http://127.0.0.1:%s/\n' "$port"
 if [[ -f /etc/home-monitor/file-token ]]; then echo 'Owner key: sudo cat /etc/home-monitor/file-token'; fi

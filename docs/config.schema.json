@@ -62,6 +62,10 @@
         "bluetooth": {
           "type": "boolean",
           "default": true
+        },
+        "motherboard": {
+          "type": "boolean",
+          "default": true
         }
       }
     },
@@ -242,6 +246,62 @@
             "maxLength": 256,
             "minLength": 1
           }
+        }
+      }
+    },
+    "web": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base_path": {
+          "type": "string",
+          "pattern": "^/(?:[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)?$",
+          "default": "/"
+        },
+        "state_dir": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/"
+        }
+      }
+    },
+    "management": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "control_socket": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/"
+        },
+        "terminal_socket": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/"
+        },
+        "terminal_cwd": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/"
+        },
+        "bluetooth": {
+          "type": "boolean",
+          "default": false
+        },
+        "wifi_interface": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9_.-]+$"
         }
       }
     }

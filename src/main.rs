@@ -3,6 +3,10 @@ mod auth;
 mod config;
 mod files;
 mod history;
+mod ipc;
+mod management;
+mod settings;
+mod terminal;
 mod web;
 
 use std::{
@@ -29,6 +33,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     match env::args().nth(1).as_deref() {
         Some("agent") => agent::run(data_dir(), config::Config::load()?).await,
         Some("web") | None => web::run(data_dir(), config::Config::load()?).await,
+        Some("control") => management::run(config::Config::load()?).await,
+        Some("terminal") => terminal::run(config::Config::load()?),
         Some("check-config") => {
             let config = config::Config::load()?;
             auth::Auth::load(&config.access)?;
@@ -39,6 +45,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             println!("home-monitor {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        _ => Err("Usage: home-monitor [agent|web|check-config|--version]".into()),
+        _ => Err("Usage: home-monitor [agent|web|control|terminal|check-config|--version]".into()),
     }
 }

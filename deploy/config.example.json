@@ -12,7 +12,8 @@
     "network": true,
     "tailscale": true,
     "docker": true,
-    "bluetooth": true
+    "bluetooth": true,
+    "motherboard": true
   },
   "custom_metrics": [],
   "access": {
@@ -32,5 +33,10 @@
     "show_unobserved": false,
     "include": [],
     "exclude": []
-  }
+  },
+  "web": {
+    "base_path": "/",
+    "state_dir": "/ui-state"
+  },
+  "management": {}
 }
