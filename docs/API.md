@@ -101,6 +101,8 @@ An owner can issue a link through `POST /api/auth/link` using the bearer key or 
 
 ### Telegram topics and JSON notifications
 
+Automatic Telegram retries use the original active alert and current reading. They do not add a new event to the history or resend a webhook. The owner sees the latest attempt in `last_delivery`. A successful settings update cancels queued attempts. See [missed Telegram alerts](OPERATIONS.md#missed-telegram-alerts) for timing and delivery limits.
+
 Set `telegram.message_thread_id` to a positive 32-bit integer to target a topic in a forum supergroup or a bot's private chat with topics enabled. Choose a chat first. Changing chats in the UI clears the previous topic. For API clients, explicit null resets the topic, omission preserves the topic within the same chat and resets it on chat change. Send a test after saving. Delivery uses the saved destination for tests, alerts and recoveries. A failed request is never retried in a different chat or in General. If a separate worker consumes bot updates, enter IDs manually instead of polling for chat discovery.
 
 Generic JSON webhooks carry `schema_version` (1), `source` (home-monitor), `hostname`, `test`, `message` and `events`. Each event has timestamp (Unix seconds), rule, metric, value, threshold and active (true on firing, false on recovery). A test may have no events. Route by trusted integration configuration. Never use payload text as a command, recipient or credential. Receivers should tolerate new fields. No inbound commands are enabled by this feature.
