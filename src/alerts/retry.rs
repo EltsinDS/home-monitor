@@ -87,6 +87,7 @@ impl Stored {
                 return false;
             };
             events.push(Event {
+                units: active.units.clone(),
                 timestamp: at,
                 rule: active.rule.clone(),
                 metric: active.metric.clone(),
