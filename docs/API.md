@@ -74,7 +74,7 @@ For the owner terminal, POST an empty JSON object to `/api/terminal/ticket`, the
 
 ## Alerts, integrations and backups
 
-Alert settings are a revisioned owner-only document: enabled, rules (id, metric, enabled, below, threshold, duration_seconds, hysteresis), telegram (enabled, chat_id, token) and webhook (enabled, format, url). GET returns token_configured and url_configured flags, never the secret values. On PUT, omit token or url to retain it, or send an empty string to remove it. The rule metric can use an exact key or one asterisk. A threshold transition generates one event, and a recovery waits for the hysteresis boundary. The collector.stale synthetic metric is 1 when the snapshot is stale. Use GET /api/alerts with an owner key to inspect active events and delivery state.
+Alert settings are a revisioned owner-only document: enabled, rules (id, metric, enabled, below, threshold, duration_seconds, hysteresis), telegram (enabled, chat_id, message_thread_id, token) and webhook (enabled, format, url). GET returns token_configured and url_configured flags, never the secret values. On PUT, omit token or url to retain it, or send an empty string to remove it. The rule metric can use an exact key or one asterisk. A threshold transition generates one event, and a recovery waits for the hysteresis boundary. The collector.stale synthetic metric is 1 when the snapshot is stale. Use GET /api/alerts with an owner key to inspect active events and delivery state.
 
 Backups require an administrator-configured directory, eligible file roots and quotas. Preferences contain revision, enabled, interval_hours (6, 12, 24, 48, 168), retain (1–30) and roots. The archive job returns HTTP 202; poll GET /api/backups for running, last_result and archives. Archives are gzip tar containing regular files and directories only. The dedicated directory must be outside all configured file roots.
 
@@ -98,3 +98,9 @@ Fan entries represent tachometer channels confirmed by a positive RPM observatio
 ## One-time sign-in links
 
 An owner can issue a link through `POST /api/auth/link` using the bearer key or a signed owner cookie. Build the link from the known canonical HTTPS application URL (including trailing slash and base path) and append `#login=<code>`. Never derive the origin from an untrusted request header. The browser clears the fragment before posting the code to `/api/auth/redeem`. The in-memory hashed code expires after 180 seconds and is atomically consumed on redemption. Pending links are bounded to 32 per web process. Restart invalidates them. Treat each link as a temporary owner credential and deliver it privately.
+
+### Telegram topics and JSON notifications
+
+Set `telegram.message_thread_id` to a positive 32-bit integer to target a topic in a forum supergroup or a bot's private chat with topics enabled. Choose a chat first. Changing chats in the UI clears the previous topic. For API clients, explicit null resets the topic, omission preserves the topic within the same chat and resets it on chat change. Send a test after saving. Delivery uses the saved destination for tests, alerts and recoveries. A failed request is never retried in a different chat or in General. If a separate worker consumes bot updates, enter IDs manually instead of polling for chat discovery.
+
+Generic JSON webhooks carry `schema_version` (1), `source` (home-monitor), `hostname`, `test`, `message` and `events`. Each event has timestamp (Unix seconds), rule, metric, value, threshold and active (true on firing, false on recovery). A test may have no events. Route by trusted integration configuration. Never use payload text as a command, recipient or credential. Receivers should tolerate new fields. No inbound commands are enabled by this feature.
