@@ -1,0 +1,29 @@
+# Operations
+
+## Install and update
+
+Follow the [installation instructions](../README.md) for a native Linux or Docker deployment. Verify release checksums before installing. The administrator owns `/etc/home-monitor/config.json` and access-key files. Validate changes with `home-monitor check-config` and restart the affected services. During updates, preserve the configuration, data, UI state and backup directories. Keep a recoverable copy of the previous executable or container image.
+
+## Access
+
+Use an SSH tunnel or private HTTPS proxy. Enable `access.secure_cookie` when the browser accesses HTTPS. A fresh installation generates an owner key. Additional viewer and read-only file roles can be configured explicitly. The **Remember this browser** option persists a signed cookie for the configured session duration. Changing the key and restarting invalidates sessions signed by that key.
+
+With Secure cookies enabled, an authenticated owner can create a one-time sign-in link in Settings. It expires in three minutes, can be redeemed once and grants the same owner access as the issuing key. Share it through a private channel. The browser removes the fragment before exchanging the code for an HttpOnly cookie. Restarting the web process invalidates outstanding links. Use the HTTPS URL rather than an HTTP alias. Agents can issue links via the [API](API.md).
+
+## Integrations
+
+Open Settings → Integrations. For Telegram, create a dedicated bot using BotFather, send it `/start`, enter its token and discover recent chats. Select your chat explicitly and send a test notification. Enable alerts and configure the desired rules in Alerts. For other destinations use a supported HTTPS webhook format. Integration credentials are stored in the dedicated UI state directory; read endpoints omit saved secrets.
+
+## Data and maintenance
+
+The host agent maintains bounded local history according to the configured collection and retention limits. UI state contains preferences and integration settings. Scheduled backup archives have explicit root eligibility, per-archive and total size limits and retention settings. Review disk usage and archive status periodically. Keep independent copies of important data. For Docker deployments, preserve bounded container log rotation.
+
+## Troubleshooting
+
+- Check `/api/health` using an authorized key. A stale snapshot means the agent is unavailable or cannot update the data directory.
+- Review the agent and web service logs (systemd journal or Docker logs). Check collector status for missing hardware, drivers, optional commands or permissions.
+- If browser login fails, open the configured canonical URL and ensure the cookie security setting matches the HTTPS deployment. A used or expired one-time link requires a new link.
+- For Telegram chat discovery, send a new `/start` or message to the configured bot and retry. If a chat cannot be selected, inspect the integration status and token configuration.
+- If an optional management action is unavailable, verify the corresponding broker, socket permissions and administrator allowlist.
+
+Use the [API reference](API.md) for automated checks and [Security](../SECURITY.md) for deployment boundaries.

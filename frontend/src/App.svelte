@@ -5,6 +5,9 @@
   import Network from "./Network.svelte";
   import Devices from "./Devices.svelte";
   import Containers from "./Containers.svelte";
+  import Services from "./Services.svelte";
+  import Alerts from "./Alerts.svelte";
+  import Backups from "./Backups.svelte";
   import Files from "./Files.svelte";
   import SettingsPanel from "./Settings.svelte";
   import { get, send, ApiError } from "./api";
@@ -28,8 +31,7 @@
     zh: "中文",
     ja: "日本語",
   };
-  const initial =
-    localStorage.getItem("hm-language") || navigator.language.split("-")[0];
+  const initial = localStorage.getItem("hm-language") || "en";
   let locale = $state(locales[initial] ? initial : "en");
   let t = $derived(
     (key: string) => locales[locale]?.[key] || locales.en[key] || key,
@@ -49,6 +51,8 @@
   let TerminalComponent = $state<
     typeof import("./Terminal.svelte").default | null
   >(null);
+  let terminalLoading = $state(false),
+    terminalLoadFailed = $state(false);
   let renameDialog: HTMLDialogElement;
   let renameId = $state(""),
     renameLabel = $state("");
@@ -64,8 +68,11 @@
     network: "⇄",
     devices: "◉",
     containers: "◇",
+    services: "⚙",
     files: "▰",
     terminal: "›_",
+    alerts: "♢",
+    backups: "▣",
     settings: "⚙",
   };
   let navigation = $derived(
@@ -77,8 +84,11 @@
         "network",
         "devices",
         "containers",
+        "services",
         "files",
         "terminal",
+        "alerts",
+        "backups",
         "settings",
       ] as Section[])
     ).filter((s) =>
@@ -86,22 +96,34 @@
         ? session?.files
         : s === "settings"
           ? editable
-          : s === "terminal"
-            ? session?.role === "owner" && settings?.management.terminal
-            : true,
+          : s === "alerts" || s === "backups"
+            ? session?.role === "owner" && settings?.management[s]
+            : s === "terminal"
+              ? session?.role === "owner" && settings?.management.terminal
+              : true,
     ),
   );
   function navigate(section: Section) {
     if (!navigation.includes(section)) return;
+    if (active !== section) window.scrollTo(0, 0);
     active = section;
     if (section === "terminal") {
       terminalOpened = true;
-      if (!TerminalComponent)
-        void import("./Terminal.svelte").then(
-          (m) => (TerminalComponent = m.default),
-        );
+      void loadTerminal();
     }
     historyReplace(section);
+  }
+  async function loadTerminal() {
+    if (TerminalComponent || terminalLoading) return;
+    terminalLoading = true;
+    terminalLoadFailed = false;
+    try {
+      TerminalComponent = (await import("./Terminal.svelte")).default;
+    } catch {
+      terminalLoadFailed = true;
+    } finally {
+      terminalLoading = false;
+    }
   }
   function historyReplace(section: Section) {
     window.history.replaceState(null, "", "#" + section);
@@ -216,11 +238,30 @@
     await send("api/auth/logout", {});
     await initialize();
   }
+  async function handleHash() {
+    if (location.hash.startsWith("#login=")) {
+      const code = location.hash.slice(7);
+      historyReplace("overview");
+      loading = true;
+      try {
+        await send("api/auth/redeem", { code });
+        signInRequested = false;
+        message = "";
+      } catch {
+        message = t("invalidLoginLink");
+      } finally {
+        loading = false;
+      }
+      await initialize();
+    } else if (session === null) {
+      await initialize();
+    } else choose();
+  }
   onMount(() => {
-    void initialize();
+    void handleHash();
     const poll = setInterval(refresh, 5000),
       hist = setInterval(refreshHistory, 30000);
-    const hash = () => choose();
+    const hash = () => void handleHash();
     window.addEventListener("hashchange", hash);
     return () => {
       clearInterval(poll);
@@ -299,7 +340,7 @@
         <span class="dot {data && !stale ? 'good' : stale ? 'bad' : ''}"
         ></span><span
           >{stale ? t("stale") : data ? t("healthy") : t("connecting")}</span
-        ><small>v0.4.0</small>
+        ><small>v0.5.1</small>
       </div>
     </aside>
     <div class="workspace">
@@ -397,6 +438,26 @@
             {alias}
             {rename}
             {editable}
+            managed={session?.role === "owner" && !!settings?.management.docker}
+            {refresh}
+          />
+        {:else if data && active === "services"}<Services
+            {data}
+            {t}
+            {refresh}
+            allowed={session?.role === "owner"
+              ? settings?.management.systemd || []
+              : []}
+          />
+        {:else if active === "alerts" && session?.role === "owner"}<Alerts
+            {data}
+            {t}
+            {locale}
+            {navigate}
+          />
+        {:else if active === "backups" && session?.role === "owner"}<Backups
+            {t}
+            {locale}
           />
         {:else if settings && active === "files" && session?.files}<Files
             {t}
@@ -408,6 +469,7 @@
             preferences={settings.preferences}
             {save}
             management={settings.management}
+            loginLinks={!!session?.login_links}
           />
         {:else if active !== "terminal"}<div class="card empty">
             {t("connecting")}
@@ -415,7 +477,19 @@
         {#if terminalOpened && session?.role === "owner" && settings?.management.terminal}<div
             hidden={active !== "terminal"}
           >
-            {#if TerminalComponent}<TerminalComponent {t} />{/if}
+            {#if TerminalComponent}<TerminalComponent {t} />
+            {:else}
+              <div class="section-heading"><h2>{t("terminal")}</h2></div>
+              <div class="card empty">
+                {terminalLoadFailed
+                  ? t("terminalUnavailable")
+                  : t("connecting")}
+                {#if terminalLoadFailed}<button
+                    class="quiet-button"
+                    onclick={() => location.reload()}>{t("refresh")}</button
+                  >{/if}
+              </div>
+            {/if}
           </div>{/if}
       </main>
     </div>

@@ -1261,8 +1261,12 @@ td small,
 .file-search {
   margin: 15px 0;
 }
-.file-search input {
+.file-search input[type="search"] {
   width: min(100%, 320px);
+}
+.file-search .remember input[type="checkbox"] {
+  width: auto;
+  flex: 0 0 auto;
 }
 .file-table td:first-child {
   width: 40%;
@@ -1482,5 +1486,82 @@ dialog p {
 @media (max-width: 600px) {
   .sidebar nav {
     flex-wrap: nowrap;
+  }
+}
+
+/* A stable language control in the toolbar at every zoom level. */
+.language-select {
+  appearance: none;
+  width: clamp(112px, 12vw, 155px);
+  min-width: 112px;
+  max-width: 155px;
+  height: 36px;
+  line-height: 1.2;
+  padding: 7px 28px 7px 10px;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23a0aebb' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 14px;
+  outline-offset: 2px;
+}
+@media (max-width: 600px) {
+  .language-select {
+    width: 112px;
+  }
+}
+.form-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: 13px;
+  min-width: 0;
+}
+.form-label input,
+.form-label select {
+  width: 100%;
+  margin: 0;
+  color: var(--text);
+  min-width: 0;
+}
+.integration-heading {
+  margin-top: 24px;
+}
+.integration-card .row-between {
+  align-items: center;
+}
+.integration-card .row-between h3 {
+  margin: 0;
+}
+.integration-actions {
+  margin-top: 12px;
+}
+.alert-table table {
+  min-width: 900px;
+}
+.alert-table select,
+.alert-table input[type="number"] {
+  width: 100%;
+  min-width: 76px;
+}
+.alert-table td:nth-child(2) {
+  min-width: 200px;
+}
+.alert-table td:nth-child(3) {
+  min-width: 75px;
+}
+.sidebar nav {
+  min-height: 0;
+  overflow-y: auto;
+}
+@media (max-width: 600px) {
+  .language-select {
+    width: 128px;
+    min-width: 128px;
+  }
+  .sidebar nav {
+    overflow-y: hidden;
   }
 }

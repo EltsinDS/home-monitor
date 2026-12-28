@@ -25,15 +25,84 @@ use tokio::{
 pub enum Action {
     WifiStatus,
     WifiScan,
-    WifiRadio { enabled: bool },
-    WifiConnect { network_id: u32 },
+    WifiRadio {
+        enabled: bool,
+    },
+    WifiConnect {
+        network_id: u32,
+    },
     WifiDisconnect,
     WifiReconnect,
-    BluetoothPower { adapter: String, enabled: bool },
-    BluetoothScan { adapter: String },
-    BluetoothConnect { adapter: String, address: String },
-    BluetoothDisconnect { adapter: String, address: String },
-    BluetoothPair { adapter: String, address: String },
+    BluetoothPower {
+        adapter: String,
+        enabled: bool,
+    },
+    BluetoothScan {
+        adapter: String,
+    },
+    BluetoothConnect {
+        adapter: String,
+        address: String,
+    },
+    BluetoothDisconnect {
+        adapter: String,
+        address: String,
+    },
+    BluetoothPair {
+        adapter: String,
+        address: String,
+    },
+    Docker {
+        id: String,
+        operation: ServiceOperation,
+    },
+    Systemd {
+        unit: String,
+        operation: ServiceOperation,
+    },
+}
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceOperation {
+    Start,
+    Stop,
+    Restart,
+}
+impl ServiceOperation {
+    fn command(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Restart => "restart",
+        }
+    }
+}
+pub fn protected_container(name: &str, image: &str, project: &str) -> bool {
+    name.trim_start_matches('/').starts_with("home-monitor")
+        || project.starts_with("home-monitor")
+        || image
+            .rsplit('/')
+            .next()
+            .is_some_and(|part| part.starts_with("home-monitor:"))
+}
+fn valid_container(id: &str) -> bool {
+    (12..=64).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_hexdigit())
+}
+pub fn protected_service(unit: &str) -> bool {
+    unit.starts_with("home-monitor-")
+        || [
+            "home-monitor.service",
+            "ssh.service",
+            "sshd.service",
+            "tailscaled.service",
+            "systemd-networkd.service",
+            "NetworkManager.service",
+            "wpa_supplicant.service",
+            "docker.service",
+            "containerd.service",
+        ]
+        .contains(&unit)
+        || unit.starts_with("wpa_supplicant@")
 }
 #[derive(Debug, Serialize, Deserialize)]
 struct Reply {
@@ -196,6 +265,44 @@ async fn bluez(args: &[&str], seconds: u64) -> Reply {
 }
 async fn handle(config: &Management, action: Action) -> Reply {
     match action {
+        Action::Docker { id, operation } if config.docker => {
+            if !valid_container(&id) {
+                return Reply::error("invalid_device");
+            }
+            // Only existing containers, never a create/exec operation. Inspect protects the dashboard itself.
+            let Ok(info)=process("docker", &["inspect","--type","container","--format", "{{json .Name}}\n{{json .Config.Image}}\n{{json (index .Config.Labels \"com.docker.compose.project\")}}", &id], 5).await else { return Reply::error("unavailable"); };
+            let fields: Vec<Value> = info
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .collect();
+            if fields.len() != 3
+                || !fields[0].is_string()
+                || !fields[1].is_string()
+                || protected_container(
+                    fields[0].as_str().unwrap_or(""),
+                    fields[1].as_str().unwrap_or(""),
+                    fields[2].as_str().unwrap_or(""),
+                )
+            {
+                return Reply::error("protected_resource");
+            }
+            match process("docker", &[operation.command(), &id], 25).await {
+                Ok(_) => Reply::success(json!({})),
+                Err(e) => e,
+            }
+        }
+        Action::Systemd { unit, operation } => {
+            if !crate::config::valid_service(&unit)
+                || protected_service(&unit)
+                || !config.systemd_units.contains(&unit)
+            {
+                return Reply::error("protected_resource");
+            }
+            match process("systemctl", &[operation.command(), "--", &unit], 25).await {
+                Ok(_) => Reply::success(json!({})),
+                Err(e) => e,
+            }
+        }
         Action::BluetoothPower { adapter, enabled } if config.bluetooth => {
             let Some(path) = adapter_path(&adapter) else {
                 return Reply::error("invalid_device");

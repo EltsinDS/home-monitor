@@ -13,7 +13,8 @@
     "tailscale": true,
     "docker": true,
     "bluetooth": true,
-    "motherboard": true
+    "motherboard": true,
+    "services": true
   },
   "custom_metrics": [],
   "access": {
@@ -38,5 +39,6 @@
     "base_path": "/",
     "state_dir": "/ui-state"
   },
-  "management": {}
+  "management": {},
+  "backups": {}
 }

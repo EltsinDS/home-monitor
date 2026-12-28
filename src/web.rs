@@ -1,5 +1,7 @@
 use crate::{
+    alerts,
     auth::{self, Auth},
+    backups,
     config::Config,
     files, history, management, now, settings, terminal,
 };
@@ -12,7 +14,7 @@ use axum::{
     routing::get,
 };
 use serde::Deserialize;
-use std::{path::PathBuf, sync::Arc};
+use std::{fmt::Write as _, path::PathBuf, sync::Arc};
 use tokio::sync::Semaphore;
 
 #[derive(Clone)]
@@ -52,6 +54,63 @@ async fn history_api(State(state): State<Web>, Query(range): Query<Range>) -> Re
         Ok(Ok(data)) => Json(data).into_response(),
         _ => (StatusCode::SERVICE_UNAVAILABLE, "History unavailable").into_response(),
     }
+}
+
+fn label(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+}
+async fn prometheus(State(state): State<Web>) -> Response {
+    let data = tokio::fs::read(state.dir.join("snapshot.json"))
+        .await
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let Some(data) = data else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let Some(timestamp) = data["timestamp"].as_u64() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    if now().saturating_sub(timestamp) > 30u64.max(state.config.sampling_seconds * 3) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let mut body = String::from(
+        "# HELP home_monitor_snapshot_timestamp_seconds Auto-collected snapshot timestamp.\n# TYPE home_monitor_snapshot_timestamp_seconds gauge\n",
+    );
+    let _ = writeln!(body, "home_monitor_snapshot_timestamp_seconds {timestamp}");
+    body.push_str("# HELP home_monitor_metric_value Latest metric value in its documented source unit.\n# TYPE home_monitor_metric_value gauge\n");
+    for (key, value) in data["metrics"].as_object().into_iter().flatten() {
+        if let Some(value) = value.as_f64()
+            && value.is_finite()
+        {
+            let _ = writeln!(
+                body,
+                "home_monitor_metric_value{{metric=\"{}\"}} {value}",
+                label(key)
+            );
+        }
+    }
+    body.push_str("# HELP home_monitor_collector_state Current collector state.\n# TYPE home_monitor_collector_state gauge\n");
+    for (key, value) in data["collectors"].as_object().into_iter().flatten() {
+        if let Some(status) = value["state"].as_str() {
+            let _ = writeln!(
+                body,
+                "home_monitor_collector_state{{collector=\"{}\",state=\"{}\"}} 1",
+                label(key),
+                label(status)
+            );
+        }
+    }
+    (
+        [(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        body,
+    )
+        .into_response()
 }
 async fn headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
@@ -105,7 +164,7 @@ async fn info(State(state): State<Web>) -> Json<serde_json::Value> {
         "configuration_schema":endpoint("api/config/schema"),
         "documentation":"https://github.com/EltsinDS/home-monitor",
         "health":endpoint("api/health"),"snapshot":endpoint("api/snapshot"),
-        "history":endpoint("api/history"),"settings":endpoint("api/settings")
+        "history":endpoint("api/history"),"settings":endpoint("api/settings"),"prometheus":endpoint("metrics"),"alerts":endpoint("api/alerts"),"backups":endpoint("api/backups")
     }))
 }
 async fn health(State(state): State<Web>) -> Response {
@@ -145,6 +204,7 @@ pub async fn run(
     };
     let protected = Router::new()
         .route("/api/snapshot", get(snapshot))
+        .route("/metrics", get(prometheus))
         .route("/api/history", get(history_api))
         .route("/api/health", get(health))
         .with_state(state.clone())
@@ -164,6 +224,8 @@ pub async fn run(
         .merge(auth::router(access.clone()))
         .merge(files::router(file_roots, access.clone()))
         .merge(settings::router(state.config.clone(), access.clone()))
+        .merge(alerts::router(&state.config, access.clone(), &state.dir))
+        .merge(backups::router(&state.config, access.clone()))
         .merge(management::router(&state.config, access.clone()))
         .merge(terminal::router(&state.config, access));
     let app = if base == "/" {

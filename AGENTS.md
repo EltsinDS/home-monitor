@@ -1,6 +1,6 @@
 # Agent guide
 
-Home Monitor is a standalone Linux monitoring and file-management application. The Rust executable provides `agent`, `web`, `check-config` and `--version` commands. Optional `control` and `terminal` modes run on a host using separate Unix sockets. Start with README.md and docs/API.md. The machine-readable configuration contract is docs/config.schema.json. llms.txt links to stable discovery endpoints and public documentation.
+Home Monitor is a standalone Linux monitoring and file-management application. The Rust executable provides `agent`, `web`, `check-config` and `--version` commands. Optional `control` and `terminal` modes run on a host using separate Unix sockets. Start with README.md and docs/README.md, then read docs/ARCHITECTURE.md, docs/OPERATIONS.md and docs/API.md as needed. The machine-readable configuration contract is docs/config.schema.json. llms.txt links to stable discovery endpoints and public documentation.
 
 ## Build and verification
 
