@@ -1,4 +1,5 @@
 //! Persistent local threshold alerts and opt-in outbound notification channels.
+mod retry;
 use crate::{
     auth::{Auth, csrf},
     config::Role,
@@ -237,6 +238,8 @@ struct Stored {
     active: BTreeMap<String, Active>,
     events: VecDeque<Event>,
     last_delivery: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    retries: BTreeMap<String, retry::Retry>,
     #[serde(skip)]
     pending: BTreeMap<String, u64>,
 }
@@ -363,6 +366,8 @@ async fn save_alerts(
     let old = data.settings.clone();
     let mut updated = data.clone();
     updated.settings = next;
+    // A settings revision is a delivery boundary, including topic and token changes.
+    updated.retries.clear();
     // Preserve alert state for unchanged rules; changed/disabled rules start a new dwell interval.
     let unchanged: HashSet<_> = updated
         .settings
@@ -439,33 +444,57 @@ async fn webhook_client(url: &Url) -> Result<Client, &'static str> {
         .build()
         .map_err(|_| "deliveryFailed")
 }
-async fn telegram_call(token: &str, method: &str, body: Value) -> Result<Value, &'static str> {
-    if !valid_token(token) {
-        return Err("invalidAlertSettings");
+#[derive(Debug, PartialEq)]
+enum TelegramFailure {
+    Invalid,
+    Failed,
+    Retry(u64),
+}
+
+fn telegram_response(status: StatusCode, data: Value) -> Result<Value, TelegramFailure> {
+    let code = data["error_code"].as_u64();
+    if status == StatusCode::TOO_MANY_REQUESTS || code == Some(429) {
+        return Err(TelegramFailure::Retry(
+            data["parameters"]["retry_after"].as_u64().unwrap_or(30),
+        ));
     }
-    let client = client_builder().build().map_err(|_| "deliveryFailed")?;
+    if status.is_server_error() || code.is_some_and(|n| (500..600).contains(&n)) {
+        return Err(TelegramFailure::Retry(0));
+    }
+    if !status.is_success() || data["ok"] != true {
+        return Err(TelegramFailure::Failed);
+    }
+    Ok(data)
+}
+
+async fn telegram_call(token: &str, method: &str, body: Value) -> Result<Value, TelegramFailure> {
+    use TelegramFailure::{Failed, Invalid, Retry};
+    if !valid_token(token) {
+        return Err(Invalid);
+    }
+    let client = client_builder().build().map_err(|_| Failed)?;
     let url = format!("https://api.telegram.org/bot{token}/{method}");
     let mut response = client
         .post(url)
         .json(&body)
         .send()
         .await
-        .map_err(|_| "deliveryFailed")?;
-    if !response.status().is_success() {
-        return Err("deliveryFailed");
+        .map_err(|err| if err.is_connect() { Retry(0) } else { Failed })?;
+    let status = response.status();
+    if status.is_server_error() {
+        return Err(Retry(0));
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| "deliveryFailed")? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| Failed)? {
         if bytes.len() + chunk.len() > 1024 * 1024 {
-            return Err("deliveryFailed");
+            return Err(Failed);
         }
         bytes.extend(chunk);
     }
-    let data: Value = serde_json::from_slice(&bytes).map_err(|_| "deliveryFailed")?;
-    if data["ok"] != true {
-        return Err("deliveryFailed");
-    }
-    Ok(data)
+    telegram_response(
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 async fn telegram_chats(State(state): State<Arc<Alerts>>, headers: HeaderMap) -> Response {
     if !owner(&state.auth, &headers, true) {
@@ -497,7 +526,8 @@ async fn telegram_chats(State(state): State<Arc<Alerts>>, headers: HeaderMap) ->
             }
             Json(json!(chats.into_values().collect::<Vec<_>>())).into_response()
         }
-        Err(code) => error(StatusCode::BAD_GATEWAY, code),
+        Err(TelegramFailure::Invalid) => error(StatusCode::BAD_GATEWAY, "invalidAlertSettings"),
+        Err(_) => error(StatusCode::BAD_GATEWAY, "deliveryFailed"),
     }
 }
 fn telegram_message(channel: &Telegram, text: &str) -> Value {
@@ -519,11 +549,15 @@ async fn deliver(
     text: &str,
     events: &[Event],
     test: bool,
-) -> String {
+) -> (String, Option<u64>) {
+    let mut retry_delay = None;
     let mut results = Vec::new();
     if s.telegram.enabled {
         let body = telegram_message(&s.telegram, text);
         let result = telegram_call(&s.telegram.token, "sendMessage", body).await;
+        if let Err(TelegramFailure::Retry(delay)) = &result {
+            retry_delay = Some(*delay);
+        }
         results.push(if result.is_ok() {
             "Telegram: OK"
         } else {
@@ -552,11 +586,12 @@ async fn deliver(
             "Webhook: failed"
         });
     }
-    if results.is_empty() {
+    let summary = if results.is_empty() {
         "No notification channels".into()
     } else {
         results.join(" · ")
-    }
+    };
+    (summary, retry_delay)
 }
 async fn test_delivery(State(state): State<Arc<Alerts>>, headers: HeaderMap) -> Response {
     if !owner(&state.auth, &headers, true) {
@@ -573,7 +608,7 @@ async fn test_delivery(State(state): State<Arc<Alerts>>, headers: HeaderMap) -> 
         .as_str()
         .unwrap_or("Home Monitor")
         .to_owned();
-    let result = deliver(
+    let (result, _) = deliver(
         &settings,
         &hostname,
         &format!("Home Monitor — test notification\n{hostname}"),
@@ -593,9 +628,9 @@ async fn read_snapshot(state: &Alerts) -> Value {
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or(Value::Null)
 }
-fn evaluate(data: &mut Stored, snapshot: &Value, at: u64) -> Vec<Event> {
+fn evaluate(data: &mut Stored, snapshot: &Value, at: u64) -> (Vec<Event>, HashSet<String>) {
     if !data.settings.enabled {
-        return vec![];
+        return (vec![], HashSet::new());
     }
     let stale = snapshot["timestamp"].as_u64().is_none_or(|t| {
         at.saturating_sub(t) > 30.max(snapshot["sampling_seconds"].as_u64().unwrap_or(5) * 3)
@@ -663,22 +698,43 @@ fn evaluate(data: &mut Stored, snapshot: &Value, at: u64) -> Vec<Event> {
         data.events.push_front(event.clone());
     }
     data.events.truncate(200);
-    out
+    (out, observed)
 }
 async fn monitor(state: Arc<Alerts>) {
     let mut tick = interval(Duration::from_secs(10));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tick.tick().await;
+        let Ok(_permit) = state.outbound.acquire().await else {
+            return;
+        };
         let snapshot = read_snapshot(&state).await;
-        let (events, settings) = {
+        let (events, settings, attempt) = {
             let mut data = state.data.lock().await;
-            let events = evaluate(&mut data, &snapshot, now());
+            let at = now();
+            let (events, observed) = evaluate(&mut data, &snapshot, at);
+            let before = data.retries.len();
+            data.trim_retries(at);
+            let (events, attempt) = if events.is_empty() {
+                data.take_due(at, &observed)
+            } else {
+                (events, 0)
+            };
             if events.is_empty() {
+                if before != data.retries.len() {
+                    let _ = persist(&state, &data);
+                }
                 continue;
             }
-            let _ = persist(&state, &data);
-            (events, data.settings.clone())
+            // Remove retries durably before sending so a restart cannot replay a sent batch.
+            if !persist(&state, &data) && attempt != 0 {
+                continue;
+            }
+            let mut settings = data.settings.clone();
+            if attempt != 0 {
+                settings.webhook.enabled = false;
+            }
+            (events, settings, attempt)
         };
         if !settings.telegram.enabled && !settings.webhook.enabled {
             continue;
@@ -688,7 +744,7 @@ async fn monitor(state: Arc<Alerts>) {
             "Home Monitor — {hostname}\n{}",
             events
                 .iter()
-                .take(15)
+                .take(retry::BATCH)
                 .map(|event| format!(
                     "{} {}: {:.2} (limit {:.2})",
                     if event.active { "ALERT" } else { "RECOVERED" },
@@ -699,8 +755,7 @@ async fn monitor(state: Arc<Alerts>) {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-        let _permit = state.outbound.acquire().await.ok();
-        let result = deliver(
+        let (result, retry_delay) = deliver(
             &settings,
             hostname,
             &text,
@@ -709,6 +764,12 @@ async fn monitor(state: Arc<Alerts>) {
         )
         .await;
         let mut data = state.data.lock().await;
+        if data.settings.revision != settings.revision {
+            continue;
+        }
+        if let Some(delay) = retry_delay {
+            data.schedule(&events, attempt, now(), delay);
+        }
         data.last_delivery = Some(result);
         let _ = persist(&state, &data);
     }
@@ -815,10 +876,10 @@ mod tests {
         }];
         let snap =
             |v| json!({"timestamp":100,"metrics":{"gpu.card0.temperature":v},"sampling_seconds":5});
-        assert!(evaluate(&mut data, &snap(81.), 100).is_empty());
-        assert_eq!(evaluate(&mut data, &snap(82.), 110).len(), 1);
-        assert!(evaluate(&mut data, &snap(78.), 111).is_empty());
-        assert!(!evaluate(&mut data, &snap(76.), 112)[0].active);
+        assert!(evaluate(&mut data, &snap(81.), 100).0.is_empty());
+        assert_eq!(evaluate(&mut data, &snap(82.), 110).0.len(), 1);
+        assert!(evaluate(&mut data, &snap(78.), 111).0.is_empty());
+        assert!(!evaluate(&mut data, &snap(76.), 112).0[0].active);
     }
     #[test]
     fn webhook_blocks_private_targets() {

@@ -14,6 +14,14 @@ With Secure cookies enabled, an authenticated owner can create a one-time sign-i
 
 Open Settings → Integrations. For Telegram, create a dedicated bot using BotFather, send it `/start`, enter its token and discover recent chats. Select your chat explicitly and send a test notification. Enable alerts and configure the desired rules in Alerts. For other destinations use a supported HTTPS webhook format. Integration credentials are stored in the dedicated UI state directory; read endpoints omit saved secrets.
 
+### Missed Telegram alerts
+
+When the bot cannot connect, receives a server error or hits a rate limit, the monitor schedules up to three further attempts for active alerts. Delays start at 10, 30 and 90 seconds after each failure. A [Telegram retry delay](https://core.telegram.org/bots/api#responseparameters) can extend the wait. New events take priority on the ten-second evaluation loop.
+
+The monitor rechecks current readings before each attempt. A recovered condition, a saved alert settings change or ten minutes since activation cancels outstanding retries. Missing readings defer an attempt until the signal returns or the entry expires. Retries only target Telegram in the original chat and topic. Test messages, recovery messages and webhook requests are single attempts. A rejected token or destination needs operator action.
+
+The private alerts file stores up to 256 retry entries alongside existing state. Each entry refers to an active metric and carries timing and attempt data. The queue survives a normal restart. Selected retries leave the queue before the request to limit duplicates after a crash. A crash during delivery may lose a message. An upstream failure after accepting a message can also cause a duplicate. Check active alerts in the dashboard when delivery is uncertain.
+
 ## Data and maintenance
 
 The host agent maintains bounded local history according to the configured collection and retention limits. UI state contains preferences and integration settings. Scheduled backup archives have explicit root eligibility, per-archive and total size limits and retention settings. Review disk usage and archive status periodically. Keep independent copies of important data. For Docker deployments, preserve bounded container log rotation.
