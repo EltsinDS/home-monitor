@@ -9,6 +9,8 @@ All paths below are relative to the configured private HTTP origin and its optio
 | GET | `/llms.txt` | Public project and agent discovery |
 | GET | `/api/auth/session` | Current session, required flag, authenticated, role, file access |
 | POST | `/api/auth/login` | JSON `{ "token": "...", "remember": true }`, `X-Home-Monitor-Request: 1`; sets HTTP-only session cookie |
+| POST | `/api/auth/link` | Owner; Secure-cookie installations only; returns `{ "code": "...", "expires_in": 180 }`. Cookie requests require the custom header. |
+| POST | `/api/auth/redeem` | JSON `{ "code": "..." }` with `X-Home-Monitor-Request: 1`; consumes the code and sets a remembered session cookie |
 | POST | `/api/auth/logout` | Clear browser session; requires `X-Home-Monitor-Request: 1` |
 | GET | `/api/health` | Monitoring access; collector freshness and states, HTTP 503 if stale/unavailable |
 | GET | `/api/snapshot` | Monitoring access; current hardware, services, Bluetooth and custom metrics |
@@ -92,3 +94,7 @@ Backups require an administrator-configured directory, eligible file roots and q
 Use either `path` or `hwmon` for each metric. A hwmon source optionally accepts `device` as the suffix of the canonical kernel device path to distinguish multiple sensors with the same driver. No arbitrary commands are accepted. Missing, unreadable and nonnumeric values report unavailable. The configuration is loaded on restart and is never editable via the public HTTP API.
 
 Fan entries represent tachometer channels confirmed by a positive RPM observation or explicit inclusion. The agent persists the observed fan IDs in its data directory so a previously rotating fan still appears at 0 RPM if it stops. By default unobserved zero-RPM headers are hidden. `fan_visibility.show_unobserved` exposes unconfirmed headers for diagnostics, while `include`/`exclude` lists allow administrator overrides using the API fan IDs. `fan_controls` contains PWM-only outputs with no tachometer and is separate from the detected fan list. PWM is a control duty cycle, not an actual speed.
+
+## One-time sign-in links
+
+An owner can issue a link through `POST /api/auth/link` using the bearer key or a signed owner cookie. Build the link from the known canonical HTTPS application URL (including trailing slash and base path) and append `#login=<code>`. Never derive the origin from an untrusted request header. The browser clears the fragment before posting the code to `/api/auth/redeem`. The in-memory hashed code expires after 180 seconds and is atomically consumed on redemption. Pending links are bounded to 32 per web process. Restart invalidates them. Treat each link as a temporary owner credential and deliver it privately.

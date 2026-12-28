@@ -13,9 +13,9 @@ use axum::{
 use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use serde_json::json;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs,
     io::Read,
     sync::{Arc, Mutex},
@@ -23,6 +23,12 @@ use std::{
 };
 
 type HmacSha256 = Hmac<Sha256>;
+const LINK_TTL: u64 = 180;
+const MAX_LINKS: usize = 32;
+struct LoginLink {
+    secret_index: usize,
+    expires: Instant,
+}
 struct Secret {
     id: String,
     role: Role,
@@ -35,17 +41,23 @@ pub struct Auth {
     cookie_path: String,
     secrets: Vec<Secret>,
     failed: Mutex<VecDeque<Instant>>,
+    links: Mutex<HashMap<String, LoginLink>>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Identity {
     pub role: Role,
     pub cookie: bool,
+    secret_index: usize,
 }
 #[derive(Deserialize)]
 struct Login {
     token: String,
     #[serde(default = "remember_default")]
     remember: bool,
+}
+#[derive(Deserialize)]
+struct Redeem {
+    code: String,
 }
 fn remember_default() -> bool {
     true
@@ -129,6 +141,7 @@ impl Auth {
             },
             secrets,
             failed: Mutex::new(VecDeque::new()),
+            links: Mutex::new(HashMap::new()),
         }))
     }
     fn cookie_name(&self) -> &str {
@@ -167,21 +180,28 @@ impl Auth {
         {
             return None;
         }
-        let secret = self.secrets.iter().find(|k| k.id == id)?;
+        let secret_index = self.secrets.iter().position(|k| k.id == id)?;
+        let secret = &self.secrets[secret_index];
         let signature = decode_hex(signature)?;
         mac(&secret.token, message).verify_slice(&signature).ok()?;
         Some(Identity {
             role: secret.role,
             cookie: true,
+            secret_index,
         })
     }
     pub fn identity(&self, headers: &HeaderMap) -> Option<Identity> {
         if let Some(header) = headers.get(header::AUTHORIZATION) {
             let key = header.to_str().ok()?.strip_prefix("Bearer ")?;
-            return self.key(key).map(|s| Identity {
-                role: s.role,
-                cookie: false,
-            });
+            return self
+                .secrets
+                .iter()
+                .position(|s| equal(&s.token, key))
+                .map(|secret_index| Identity {
+                    role: self.secrets[secret_index].role,
+                    cookie: false,
+                    secret_index,
+                });
         }
         let cookie = headers
             .get(header::COOKIE)?
@@ -238,9 +258,43 @@ impl Auth {
         failed.push_back(at);
         true
     }
+    fn issue_link(&self, identity: Identity) -> Result<String, StatusCode> {
+        if !self.secure || identity.role != Role::Owner {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let mut links = self.links.lock().unwrap_or_else(|e| e.into_inner());
+        let at = Instant::now();
+        links.retain(|_, link| link.expires > at);
+        if links.len() >= MAX_LINKS {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        let mut bytes = [0u8; 32];
+        fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut bytes))
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let code = hex(&bytes);
+        links.insert(
+            hex(&Sha256::digest(code.as_bytes())),
+            LoginLink {
+                secret_index: identity.secret_index,
+                expires: at + Duration::from_secs(LINK_TTL),
+            },
+        );
+        Ok(code)
+    }
+    fn redeem_link(&self, code: &str) -> Option<&Secret> {
+        if !self.secure || code.len() != 64 || !code.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mut links = self.links.lock().unwrap_or_else(|e| e.into_inner());
+        let at = Instant::now();
+        links.retain(|_, link| link.expires > at);
+        let link = links.remove(&hex(&Sha256::digest(code.as_bytes())))?;
+        self.secrets.get(link.secret_index)
+    }
     fn session(&self, headers: &HeaderMap) -> serde_json::Value {
         let identity = self.identity(headers);
-        json!({"required":self.required,"authenticated":identity.is_some(),"role":identity.map(|i|i.role),"files":identity.is_some_and(|i|i.role.file_read()),"keys_configured":!self.secrets.is_empty(),"session_days":self.session_days})
+        json!({"required":self.required,"authenticated":identity.is_some(),"role":identity.map(|i|i.role),"files":identity.is_some_and(|i|i.role.file_read()),"keys_configured":!self.secrets.is_empty(),"session_days":self.session_days,"login_links":self.secure && identity.is_some_and(|i| i.role == Role::Owner)})
     }
 }
 async fn login(
@@ -260,6 +314,9 @@ async fn login(
     let Some(secret) = auth.key(&input.token) else {
         return fail(StatusCode::UNAUTHORIZED, "Invalid access key");
     };
+    signed_login(&auth, secret, input.remember)
+}
+fn signed_login(auth: &Auth, secret: &Secret, remember: bool) -> Response {
     let mut nonce = [0u8; 16];
     if fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut nonce))
@@ -267,7 +324,7 @@ async fn login(
     {
         return fail(StatusCode::SERVICE_UNAVAILABLE, "Session unavailable");
     }
-    let seconds = if input.remember {
+    let seconds = if remember {
         auth.session_days * 86400
     } else {
         86400
@@ -278,9 +335,38 @@ async fn login(
             .into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
-        auth.cookie(&value, input.remember.then_some(seconds)),
+        auth.cookie(&value, remember.then_some(seconds)),
     );
     auth.clear_legacy_cookie(&mut response);
+    response
+}
+async fn issue_link(State(auth): State<Arc<Auth>>, headers: HeaderMap) -> Response {
+    let Some(identity) = auth.identity(&headers) else {
+        return fail(StatusCode::UNAUTHORIZED, "Access key required");
+    };
+    if identity.cookie && !csrf(&headers) {
+        return fail(StatusCode::FORBIDDEN, "Request header required");
+    }
+    match auth.issue_link(identity) {
+        Ok(code) => Json(json!({"code":code,"expires_in":LINK_TTL})).into_response(),
+        Err(status) => fail(status, "Sign-in link unavailable"),
+    }
+}
+async fn redeem_link(
+    State(auth): State<Arc<Auth>>,
+    headers: HeaderMap,
+    Json(input): Json<Redeem>,
+) -> Response {
+    if !csrf(&headers) {
+        return fail(StatusCode::FORBIDDEN, "Request header required");
+    }
+    let Some(secret) = auth.redeem_link(&input.code) else {
+        return fail(StatusCode::UNAUTHORIZED, "Invalid or expired sign-in link");
+    };
+    let response = signed_login(&auth, secret, true);
+    if response.status().is_success() {
+        println!("One-time sign-in link redeemed");
+    }
     response
 }
 async fn session(State(auth): State<Arc<Auth>>, headers: HeaderMap) -> Json<serde_json::Value> {
@@ -312,6 +398,8 @@ pub fn router(auth: Arc<Auth>) -> Router {
         .route("/api/auth/session", get(session))
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))
+        .route("/api/auth/link", post(issue_link))
+        .route("/api/auth/redeem", post(redeem_link))
         .layer(DefaultBodyLimit::max(4096))
         .with_state(auth)
 }
@@ -339,6 +427,7 @@ mod tests {
                 },
             ],
             failed: Mutex::new(VecDeque::new()),
+            links: Mutex::new(HashMap::new()),
         };
         let value = auth.sign(&auth.secrets[0], 1100, &"c".repeat(32));
         assert_eq!(auth.verify(&value, 1000).unwrap().role, Role::Owner);
@@ -354,7 +443,30 @@ mod tests {
                 .contains("HttpOnly; SameSite=Strict; Secure")
         );
         assert!(!auth.monitoring_allowed(&HeaderMap::new()));
+        let owner = auth.verify(&value, 1000).unwrap();
+        let guest = Identity {
+            role: Role::Viewer,
+            cookie: false,
+            secret_index: 1,
+        };
+        assert_eq!(auth.issue_link(guest), Err(StatusCode::FORBIDDEN));
+        let code = auth.issue_link(owner).unwrap();
+        assert_eq!(auth.redeem_link(&code).unwrap().id, "owner");
+        assert!(auth.redeem_link(&code).is_none());
+        let expired = auth.issue_link(owner).unwrap();
+        auth.links
+            .lock()
+            .unwrap()
+            .get_mut(&hex(&Sha256::digest(expired.as_bytes())))
+            .unwrap()
+            .expires = Instant::now();
+        assert!(auth.redeem_link(&expired).is_none());
+        for _ in 0..MAX_LINKS {
+            auth.issue_link(owner).unwrap();
+        }
+        assert_eq!(auth.issue_link(owner), Err(StatusCode::TOO_MANY_REQUESTS));
         auth.secure = false;
+        assert_eq!(auth.issue_link(owner), Err(StatusCode::FORBIDDEN));
         auth.cookie_path = "/server-monitor/".into();
         let mut response = Json(json!({"ok":true})).into_response();
         response

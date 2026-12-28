@@ -4,6 +4,10 @@ Lightweight open-source Linux server monitoring and management dashboard for hom
 
 Available in English, Russian, Spanish, Simplified Chinese, French, German, Brazilian Portuguese and Japanese.
 
+## Documentation
+
+See the [documentation index](docs/README.md) for architecture, operations, API, configuration and hosting integration. Contributors and agents can start with [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
+
 ## Install on vanilla Linux
 
 **Native installation (recommended for a fresh server).** Supports Linux amd64 and arm64 with systemd. The release includes a statically linked binary, so Docker, a compiler and a Rust installation are unnecessary. Download and run the release installer, which verifies the binary SHA-256 checksum before installing its two systemd services:
@@ -26,6 +30,8 @@ ssh -L 19888:127.0.0.1:19888 user@server
 # Optional, on the host with Tailscale already installed:
 sudo tailscale serve --bg --tcp=19888 tcp://127.0.0.1:19888
 ```
+
+On HTTPS installations with `access.secure_cookie: true`, owners can create a three-minute, single-use sign-in link in Settings. It grants owner access and should be shared privately. See [Operations](docs/OPERATIONS.md) for details.
 
 The web service binds to loopback by default. Keep access private; a conventional HTTPS reverse proxy can be used with `secure_cookie: true` and a trusted access policy. When accessing a private WireGuard/Tailscale HTTP address, use `secure_cookie: false` (default) so browsers can store the HTTP-only session. Never expose the dashboard directly to the internet over plain HTTP.
 

@@ -5,8 +5,11 @@
 - Source: https://github.com/EltsinDS/home-monitor
 - Releases: https://github.com/EltsinDS/home-monitor/releases
 - Install and configuration: https://github.com/EltsinDS/home-monitor/blob/main/README.md
+- Documentation index: https://github.com/EltsinDS/home-monitor/blob/main/docs/README.md
+- Architecture: https://github.com/EltsinDS/home-monitor/blob/main/docs/ARCHITECTURE.md
+- Operations: https://github.com/EltsinDS/home-monitor/blob/main/docs/OPERATIONS.md
 - Config schema: https://github.com/EltsinDS/home-monitor/blob/main/docs/config.schema.json
 - Hosting integration architecture: https://github.com/EltsinDS/home-monitor/blob/main/docs/HOSTING.md
 - API documentation: https://github.com/EltsinDS/home-monitor/blob/main/docs/API.md
 - Local API discovery: GET /api/info; GET /api/config/schema; GET /api/health; GET /api/snapshot; GET /api/history?minutes=15; GET /api/settings; GET /metrics (Prometheus); GET /api/alerts and GET /api/backups (owner). Prepend the configured web.base_path if present.
-- Agents can authenticate via Authorization: Bearer <access-key> when the administrator has granted them a key. The server is loopback-only by default. Never embed real keys in documentation or URLs.
+- Agents can authenticate via Authorization: Bearer <access-key> when the administrator has granted them a key. The server is loopback-only by default. Never embed real keys in documentation or URLs. For private HTTPS browser sign-in, an authorized owner may issue a short-lived single-use code using POST /api/auth/link.

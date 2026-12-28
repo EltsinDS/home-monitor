@@ -256,7 +256,14 @@
     "deleteBackupConfirm": "Удалить этот архив?",
     "backupQuota": "Достигнут лимит хранилища",
     "backupFailed": "Ошибка резервного копирования",
-    "invalidBackupSettings": "Проверь настройки копирования"
+    "invalidBackupSettings": "Проверь настройки копирования",
+    "loginLink": "Одноразовая ссылка для входа",
+    "loginLinkHelp": "Даёт права владельца тому, кто её откроет. Действует 3 минуты и только один раз. Передавайте лично.",
+    "createLoginLink": "Создать ссылку для входа",
+    "copyLoginLink": "Копировать ссылку",
+    "loginLinkCopied": "Ссылка скопирована.",
+    "loginLinkManual": "Скопируйте ссылку вручную.",
+    "invalidLoginLink": "Ссылка недействительна, истекла или уже использована."
   },
   "en": {
     "system": "System",
@@ -515,7 +522,14 @@
     "deleteBackupConfirm": "Delete this backup archive?",
     "backupQuota": "Backup storage limit reached",
     "backupFailed": "Backup operation failed",
-    "invalidBackupSettings": "Check backup settings"
+    "invalidBackupSettings": "Check backup settings",
+    "loginLink": "One-time sign-in link",
+    "loginLinkHelp": "Grants owner access to anyone who opens it. Valid for 3 minutes and one use. Share privately.",
+    "createLoginLink": "Create sign-in link",
+    "copyLoginLink": "Copy link",
+    "loginLinkCopied": "Link copied.",
+    "loginLinkManual": "Copy the link manually.",
+    "invalidLoginLink": "Sign-in link is invalid, expired or already used."
   },
   "es": {
     "system": "Sistema",
@@ -774,7 +788,14 @@
     "deleteBackupConfirm": "¿Eliminar archivo?",
     "backupQuota": "Límite alcanzado",
     "backupFailed": "Error de respaldo",
-    "invalidBackupSettings": "Revisa los ajustes"
+    "invalidBackupSettings": "Revisa los ajustes",
+    "loginLink": "Enlace de inicio de sesión de un solo uso",
+    "loginLinkHelp": "Otorga acceso de propietario a quien lo abra. Válido durante 3 minutos y para un solo uso. Compártelo en privado.",
+    "createLoginLink": "Crear enlace de acceso",
+    "copyLoginLink": "Copiar enlace",
+    "loginLinkCopied": "Enlace copiado.",
+    "loginLinkManual": "Copia el enlace manualmente.",
+    "invalidLoginLink": "El enlace no es válido, ha caducado o ya se ha utilizado."
   },
   "fr": {
     "system": "Système",
@@ -1033,7 +1054,14 @@
     "deleteBackupConfirm": "Supprimer cette archive ?",
     "backupQuota": "Limite atteinte",
     "backupFailed": "Échec de sauvegarde",
-    "invalidBackupSettings": "Vérifiez les paramètres"
+    "invalidBackupSettings": "Vérifiez les paramètres",
+    "loginLink": "Lien de connexion à usage unique",
+    "loginLinkHelp": "Accorde les droits de propriétaire à la personne qui l’ouvre. Valable 3 minutes et une seule fois. Partagez-le en privé.",
+    "createLoginLink": "Créer un lien de connexion",
+    "copyLoginLink": "Copier le lien",
+    "loginLinkCopied": "Lien copié.",
+    "loginLinkManual": "Copiez le lien manuellement.",
+    "invalidLoginLink": "Lien invalide, expiré ou déjà utilisé."
   },
   "de": {
     "system": "System",
@@ -1292,7 +1320,14 @@
     "deleteBackupConfirm": "Archiv löschen?",
     "backupQuota": "Speicherlimit erreicht",
     "backupFailed": "Sicherung fehlgeschlagen",
-    "invalidBackupSettings": "Sicherungseinstellungen prüfen"
+    "invalidBackupSettings": "Sicherungseinstellungen prüfen",
+    "loginLink": "Einmaliger Anmeldelink",
+    "loginLinkHelp": "Gewährt der Person, die ihn öffnet, Eigentümerzugriff. 3 Minuten und einmalig gültig. Nur privat teilen.",
+    "createLoginLink": "Anmeldelink erstellen",
+    "copyLoginLink": "Link kopieren",
+    "loginLinkCopied": "Link kopiert.",
+    "loginLinkManual": "Link manuell kopieren.",
+    "invalidLoginLink": "Anmeldelink ungültig, abgelaufen oder bereits verwendet."
   },
   "ja": {
     "system": "システム",
@@ -1551,7 +1586,14 @@
     "deleteBackupConfirm": "アーカイブを削除しますか？",
     "backupQuota": "保存上限に達しました",
     "backupFailed": "バックアップ失敗",
-    "invalidBackupSettings": "バックアップ設定を確認"
+    "invalidBackupSettings": "バックアップ設定を確認",
+    "loginLink": "ワンタイムログインリンク",
+    "loginLinkHelp": "リンクを開いた人に所有者権限を付与します。有効期間は3分間で1回限りです。個別に共有してください。",
+    "createLoginLink": "ログインリンクを作成",
+    "copyLoginLink": "リンクをコピー",
+    "loginLinkCopied": "リンクをコピーしました。",
+    "loginLinkManual": "リンクを手動でコピーしてください。",
+    "invalidLoginLink": "リンクが無効、期限切れ、または使用済みです。"
   },
   "zh": {
     "system": "系统",
@@ -1810,7 +1852,14 @@
     "deleteBackupConfirm": "删除此归档？",
     "backupQuota": "达到存储上限",
     "backupFailed": "备份操作失败",
-    "invalidBackupSettings": "检查备份设置"
+    "invalidBackupSettings": "检查备份设置",
+    "loginLink": "一次性登录链接",
+    "loginLinkHelp": "打开链接的人将获得所有者权限。有效期为3分钟，仅可使用一次。请私下分享。",
+    "createLoginLink": "创建登录链接",
+    "copyLoginLink": "复制链接",
+    "loginLinkCopied": "已复制链接。",
+    "loginLinkManual": "请手动复制链接。",
+    "invalidLoginLink": "登录链接无效、已过期或已使用。"
   },
   "pt": {
     "system": "Sistema",
@@ -2069,6 +2118,13 @@
     "deleteBackupConfirm": "Excluir arquivo?",
     "backupQuota": "Limite atingido",
     "backupFailed": "Falha no backup",
-    "invalidBackupSettings": "Verifique as configurações"
+    "invalidBackupSettings": "Verifique as configurações",
+    "loginLink": "Link de acesso de uso único",
+    "loginLinkHelp": "Concede acesso de proprietário a quem o abrir. Válido por 3 minutos e um único uso. Compartilhe em privado.",
+    "createLoginLink": "Criar link de acesso",
+    "copyLoginLink": "Copiar link",
+    "loginLinkCopied": "Link copiado.",
+    "loginLinkManual": "Copie o link manualmente.",
+    "invalidLoginLink": "Link inválido, expirado ou já utilizado."
   }
 }

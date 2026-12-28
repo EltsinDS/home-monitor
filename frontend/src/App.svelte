@@ -238,11 +238,30 @@
     await send("api/auth/logout", {});
     await initialize();
   }
+  async function handleHash() {
+    if (location.hash.startsWith("#login=")) {
+      const code = location.hash.slice(7);
+      historyReplace("overview");
+      loading = true;
+      try {
+        await send("api/auth/redeem", { code });
+        signInRequested = false;
+        message = "";
+      } catch {
+        message = t("invalidLoginLink");
+      } finally {
+        loading = false;
+      }
+      await initialize();
+    } else if (session === null) {
+      await initialize();
+    } else choose();
+  }
   onMount(() => {
-    void initialize();
+    void handleHash();
     const poll = setInterval(refresh, 5000),
       hist = setInterval(refreshHistory, 30000);
-    const hash = () => choose();
+    const hash = () => void handleHash();
     window.addEventListener("hashchange", hash);
     return () => {
       clearInterval(poll);
@@ -321,7 +340,7 @@
         <span class="dot {data && !stale ? 'good' : stale ? 'bad' : ''}"
         ></span><span
           >{stale ? t("stale") : data ? t("healthy") : t("connecting")}</span
-        ><small>v0.5.0</small>
+        ><small>v0.5.1</small>
       </div>
     </aside>
     <div class="workspace">
@@ -450,6 +469,7 @@
             preferences={settings.preferences}
             {save}
             management={settings.management}
+            loginLinks={!!session?.login_links}
           />
         {:else if active !== "terminal"}<div class="card empty">
             {t("connecting")}

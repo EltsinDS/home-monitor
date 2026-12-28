@@ -19,6 +19,7 @@ export interface Session {
   files: boolean;
   keys_configured: boolean;
   session_days: number;
+  login_links: boolean;
 }
 export interface Preferences {
   layout_version?: number;
