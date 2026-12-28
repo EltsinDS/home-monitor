@@ -49,6 +49,8 @@
   let TerminalComponent = $state<
     typeof import("./Terminal.svelte").default | null
   >(null);
+  let terminalLoading = $state(false),
+    terminalLoadFailed = $state(false);
   let renameDialog: HTMLDialogElement;
   let renameId = $state(""),
     renameLabel = $state("");
@@ -96,12 +98,21 @@
     active = section;
     if (section === "terminal") {
       terminalOpened = true;
-      if (!TerminalComponent)
-        void import("./Terminal.svelte").then(
-          (m) => (TerminalComponent = m.default),
-        );
+      void loadTerminal();
     }
     historyReplace(section);
+  }
+  async function loadTerminal() {
+    if (TerminalComponent || terminalLoading) return;
+    terminalLoading = true;
+    terminalLoadFailed = false;
+    try {
+      TerminalComponent = (await import("./Terminal.svelte")).default;
+    } catch {
+      terminalLoadFailed = true;
+    } finally {
+      terminalLoading = false;
+    }
   }
   function historyReplace(section: Section) {
     window.history.replaceState(null, "", "#" + section);
@@ -415,7 +426,19 @@
         {#if terminalOpened && session?.role === "owner" && settings?.management.terminal}<div
             hidden={active !== "terminal"}
           >
-            {#if TerminalComponent}<TerminalComponent {t} />{/if}
+            {#if TerminalComponent}<TerminalComponent {t} />
+            {:else}
+              <div class="section-heading"><h2>{t("terminal")}</h2></div>
+              <div class="card empty">
+                {terminalLoadFailed
+                  ? t("terminalUnavailable")
+                  : t("connecting")}
+                {#if terminalLoadFailed}<button
+                    class="quiet-button"
+                    onclick={() => location.reload()}>{t("refresh")}</button
+                  >{/if}
+              </div>
+            {/if}
           </div>{/if}
       </main>
     </div>
