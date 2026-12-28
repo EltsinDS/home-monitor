@@ -263,7 +263,9 @@
     "copyLoginLink": "Копировать ссылку",
     "loginLinkCopied": "Ссылка скопирована.",
     "loginLinkManual": "Скопируйте ссылку вручную.",
-    "invalidLoginLink": "Ссылка недействительна, истекла или уже использована."
+    "invalidLoginLink": "Ссылка недействительна, истекла или уже использована.",
+    "telegramTopic": "ID темы (необязательно)",
+    "telegramDefault": "Основной чат"
   },
   "en": {
     "system": "System",
@@ -529,7 +531,9 @@
     "copyLoginLink": "Copy link",
     "loginLinkCopied": "Link copied.",
     "loginLinkManual": "Copy the link manually.",
-    "invalidLoginLink": "Sign-in link is invalid, expired or already used."
+    "invalidLoginLink": "Sign-in link is invalid, expired or already used.",
+    "telegramTopic": "Topic ID (optional)",
+    "telegramDefault": "Default chat"
   },
   "es": {
     "system": "Sistema",
@@ -795,7 +799,9 @@
     "copyLoginLink": "Copiar enlace",
     "loginLinkCopied": "Enlace copiado.",
     "loginLinkManual": "Copia el enlace manualmente.",
-    "invalidLoginLink": "El enlace no es válido, ha caducado o ya se ha utilizado."
+    "invalidLoginLink": "El enlace no es válido, ha caducado o ya se ha utilizado.",
+    "telegramTopic": "ID del tema (opcional)",
+    "telegramDefault": "Chat predeterminado"
   },
   "fr": {
     "system": "Système",
@@ -1061,7 +1067,9 @@
     "copyLoginLink": "Copier le lien",
     "loginLinkCopied": "Lien copié.",
     "loginLinkManual": "Copiez le lien manuellement.",
-    "invalidLoginLink": "Lien invalide, expiré ou déjà utilisé."
+    "invalidLoginLink": "Lien invalide, expiré ou déjà utilisé.",
+    "telegramTopic": "ID du sujet (facultatif)",
+    "telegramDefault": "Discussion par défaut"
   },
   "de": {
     "system": "System",
@@ -1327,7 +1335,9 @@
     "copyLoginLink": "Link kopieren",
     "loginLinkCopied": "Link kopiert.",
     "loginLinkManual": "Link manuell kopieren.",
-    "invalidLoginLink": "Anmeldelink ungültig, abgelaufen oder bereits verwendet."
+    "invalidLoginLink": "Anmeldelink ungültig, abgelaufen oder bereits verwendet.",
+    "telegramTopic": "Themen-ID (optional)",
+    "telegramDefault": "Standardchat"
   },
   "ja": {
     "system": "システム",
@@ -1593,7 +1603,9 @@
     "copyLoginLink": "リンクをコピー",
     "loginLinkCopied": "リンクをコピーしました。",
     "loginLinkManual": "リンクを手動でコピーしてください。",
-    "invalidLoginLink": "リンクが無効、期限切れ、または使用済みです。"
+    "invalidLoginLink": "リンクが無効、期限切れ、または使用済みです。",
+    "telegramTopic": "トピック ID（任意）",
+    "telegramDefault": "既定のチャット"
   },
   "zh": {
     "system": "系统",
@@ -1859,7 +1871,9 @@
     "copyLoginLink": "复制链接",
     "loginLinkCopied": "已复制链接。",
     "loginLinkManual": "请手动复制链接。",
-    "invalidLoginLink": "登录链接无效、已过期或已使用。"
+    "invalidLoginLink": "登录链接无效、已过期或已使用。",
+    "telegramTopic": "话题 ID（可选）",
+    "telegramDefault": "默认聊天"
   },
   "pt": {
     "system": "Sistema",
@@ -2125,6 +2139,8 @@
     "copyLoginLink": "Copiar link",
     "loginLinkCopied": "Link copiado.",
     "loginLinkManual": "Copie o link manualmente.",
-    "invalidLoginLink": "Link inválido, expirado ou já utilizado."
+    "invalidLoginLink": "Link inválido, expirado ou já utilizado.",
+    "telegramTopic": "ID do tópico (opcional)",
+    "telegramDefault": "Conversa padrão"
   }
 }

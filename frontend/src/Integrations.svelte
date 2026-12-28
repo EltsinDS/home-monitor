@@ -22,6 +22,11 @@
   });
   async function save(secrets?: { token?: string; url?: string }) {
     if (!settings) return false;
+    const topic = settings.telegram.message_thread_id;
+    if (topic != null && (!Number.isInteger(topic) || topic < 1 || topic > 2147483647 || !settings.telegram.chat_id)) {
+      message = t("invalidAlertSettings");
+      return false;
+    }
     try {
       settings = await saveAlertSettings(
         JSON.parse(JSON.stringify(settings)),
@@ -135,6 +140,7 @@
       </div>
       {#if chats.length}<label class="form-label"
           >{t("chat")}<select bind:value={settings.telegram.chat_id}
+            onchange={() => { if (settings) settings.telegram.message_thread_id = null; }}
             ><option value="">{t("selectChat")}</option
             >{#each chats as chat}<option value={chat.id}
                 >{chat.name} · {chat.id}</option
@@ -145,7 +151,20 @@
         >{t("chatId")}<input
           bind:value={settings.telegram.chat_id}
           inputmode="numeric"
+          oninput={() => { if (settings) settings.telegram.message_thread_id = null; }}
           placeholder="123456789"
+        /></label
+      >
+      <label class="form-label"
+        >{t("telegramTopic")}<input
+          type="number"
+          min="1"
+          max="2147483647"
+          step="1"
+          inputmode="numeric"
+          disabled={!settings.telegram.chat_id}
+          bind:value={settings.telegram.message_thread_id}
+          placeholder={t("telegramDefault")}
         /></label
       >
       <label class="remember"

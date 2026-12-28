@@ -280,7 +280,7 @@ export interface AlertSettings {
   revision: number;
   enabled: boolean;
   rules: AlertRule[];
-  telegram: { enabled: boolean; chat_id: string; token_configured: boolean };
+  telegram: { enabled: boolean; chat_id: string; message_thread_id: number | null; token_configured: boolean };
   webhook: { enabled: boolean; format: WebhookFormat; url_configured: boolean };
 }
 export interface AlertEvent {

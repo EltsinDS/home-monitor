@@ -127,6 +127,8 @@ struct Telegram {
     enabled: bool,
     token: String,
     chat_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message_thread_id: Option<i32>,
 }
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -178,7 +180,32 @@ struct SettingsInput {
 struct TelegramInput {
     enabled: bool,
     chat_id: String,
+    #[serde(default, deserialize_with = "present_topic")]
+    message_thread_id: Option<Option<i32>>,
     token: Option<String>,
+}
+// An omitted topic preserves the route for older clients. Explicit null clears it.
+fn present_topic<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<i32>>, D::Error> {
+    Option::<i32>::deserialize(deserializer).map(Some)
+}
+impl TelegramInput {
+    fn resolve(self, previous: &Telegram) -> Telegram {
+        let topic = self.message_thread_id.unwrap_or_else(|| {
+            if self.chat_id == previous.chat_id {
+                previous.message_thread_id
+            } else {
+                None
+            }
+        });
+        Telegram {
+            enabled: self.enabled,
+            token: self.token.unwrap_or_else(|| previous.token.clone()),
+            chat_id: self.chat_id,
+            message_thread_id: topic,
+        }
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -275,6 +302,9 @@ fn valid_settings(s: &AlertSettings) -> bool {
             .all(|rule| rule.valid() && ids.insert(&rule.id))
         && (s.telegram.token.is_empty() || valid_token(&s.telegram.token))
         && (s.telegram.chat_id.is_empty() || s.telegram.chat_id.parse::<i64>().is_ok())
+        && s.telegram
+            .message_thread_id
+            .is_none_or(|id| id > 0 && !s.telegram.chat_id.is_empty())
         && (!s.telegram.enabled
             || valid_token(&s.telegram.token) && s.telegram.chat_id.parse::<i64>().is_ok())
         && (s.webhook.url.is_empty() || valid_webhook(&s.webhook.url, s.webhook.format))
@@ -282,7 +312,7 @@ fn valid_settings(s: &AlertSettings) -> bool {
 }
 fn public_settings(s: &AlertSettings) -> Value {
     json!({"revision":s.revision,"enabled":s.enabled,"rules":s.rules,
-        "telegram":{"enabled":s.telegram.enabled,"token_configured":!s.telegram.token.is_empty(),"chat_id":s.telegram.chat_id},
+        "telegram":{"enabled":s.telegram.enabled,"token_configured":!s.telegram.token.is_empty(),"chat_id":s.telegram.chat_id,"message_thread_id":s.telegram.message_thread_id},
         "webhook":{"enabled":s.webhook.enabled,"url_configured":!s.webhook.url.is_empty(),"format":s.webhook.format}})
 }
 fn persist(state: &Alerts, data: &Stored) -> bool {
@@ -317,14 +347,7 @@ async fn save_alerts(
         revision: data.settings.revision.saturating_add(1),
         enabled: input.enabled,
         rules: input.rules,
-        telegram: Telegram {
-            enabled: input.telegram.enabled,
-            chat_id: input.telegram.chat_id,
-            token: input
-                .telegram
-                .token
-                .unwrap_or_else(|| data.settings.telegram.token.clone()),
-        },
+        telegram: input.telegram.resolve(&data.settings.telegram),
         webhook: Webhook {
             enabled: input.webhook.enabled,
             format: input.webhook.format,
@@ -477,6 +500,19 @@ async fn telegram_chats(State(state): State<Arc<Alerts>>, headers: HeaderMap) ->
         Err(code) => error(StatusCode::BAD_GATEWAY, code),
     }
 }
+fn telegram_message(channel: &Telegram, text: &str) -> Value {
+    let mut body = json!({"chat_id":channel.chat_id,"text":text,"disable_web_page_preview":true});
+    if let Some(topic) = channel.message_thread_id {
+        body["message_thread_id"] = json!(topic);
+    }
+    body
+}
+
+fn alert_payload(hostname: &str, text: &str, events: &[Event], test: bool) -> Value {
+    json!({"schema_version":1,"source":"home-monitor","hostname":hostname,
+        "test":test,"events":events,"message":text})
+}
+
 async fn deliver(
     s: &AlertSettings,
     hostname: &str,
@@ -486,8 +522,7 @@ async fn deliver(
 ) -> String {
     let mut results = Vec::new();
     if s.telegram.enabled {
-        let body =
-            json!({"chat_id":s.telegram.chat_id,"text":text,"disable_web_page_preview":true});
+        let body = telegram_message(&s.telegram, text);
         let result = telegram_call(&s.telegram.token, "sendMessage", body).await;
         results.push(if result.is_ok() {
             "Telegram: OK"
@@ -502,7 +537,7 @@ async fn deliver(
             let client=webhook_client(&url).await?;
             let request=client.post(url);
             let request=match s.webhook.format{
-                WebhookFormat::Json=>request.json(&json!({"source":"home-monitor","hostname":hostname,"test":test,"events":events,"message":text})),
+                WebhookFormat::Json=>request.json(&alert_payload(hostname, text, events, test)),
                 WebhookFormat::Discord=>request.json(&json!({"content":text.chars().take(1900).collect::<String>(),"allowed_mentions":{"parse":[]}})),
                 WebhookFormat::Slack=>request.json(&json!({"text":text})),
                 WebhookFormat::Ntfy=>request.body(text.to_owned()).header("Content-Type","text/plain"),
@@ -711,6 +746,61 @@ pub fn router(config: &crate::config::Config, auth: Arc<Auth>, data: &std::path:
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn telegram_topics_are_optional_and_scoped_to_chat() {
+        let old = json!({"enabled":false,"chat_id":"-100123"});
+        let channel: Telegram = serde_json::from_value(old.clone()).unwrap();
+        assert!(
+            telegram_message(&channel, "test")
+                .get("message_thread_id")
+                .is_none()
+        );
+        let parse = |v| serde_json::from_value::<TelegramInput>(v).unwrap();
+        let topic = parse(json!({"enabled":false,"chat_id":"-100123","message_thread_id":42}))
+            .resolve(&channel);
+        assert_eq!(telegram_message(&topic, "alert")["message_thread_id"], 42);
+        assert_eq!(parse(old).resolve(&topic).message_thread_id, Some(42));
+        for change in [
+            json!({"enabled":false,"chat_id":"-100123","message_thread_id":null}),
+            json!({"enabled":false,"chat_id":"123"}),
+        ] {
+            assert_eq!(parse(change).resolve(&topic).message_thread_id, None);
+        }
+    }
+    #[test]
+    fn telegram_rejects_bad_topics_and_redacts_secrets() {
+        let mut settings = AlertSettings::default();
+        for id in [-1, 0, 42] {
+            settings.telegram.message_thread_id = Some(id);
+            assert!(!valid_settings(&settings));
+        }
+        settings.telegram.chat_id = "123".into();
+        assert!(valid_settings(&settings));
+        settings.telegram.message_thread_id = Some(0);
+        assert!(!valid_settings(&settings));
+        settings.telegram.token = "secret".into();
+        assert!(
+            public_settings(&settings)["telegram"]
+                .get("token")
+                .is_none()
+        );
+    }
+    #[test]
+    fn json_alert_contract() {
+        let event = Event {
+            timestamp: 42,
+            rule: "cpu".into(),
+            metric: "cpu.temp".into(),
+            value: 38.,
+            threshold: 85.,
+            active: false,
+        };
+        let payload = alert_payload("host", "recovered", &[event], false);
+        assert_eq!(payload["schema_version"], 1);
+        assert_eq!(payload["source"], "home-monitor");
+        assert_eq!(payload["events"][0]["active"], false);
+        assert_eq!(alert_payload("host", "test", &[], true)["test"], true);
+    }
     #[test]
     fn alert_dwell_hysteresis_and_recovery() {
         let mut data = Stored::default();

@@ -14,6 +14,7 @@ export function saveAlertSettings(
       telegram: {
         enabled: settings.telegram.enabled,
         chat_id: settings.telegram.chat_id,
+        message_thread_id: settings.telegram.message_thread_id ?? null,
         token: secrets.token,
       },
       webhook: {
