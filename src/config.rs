@@ -19,6 +19,7 @@ pub struct Collectors {
     pub docker: bool,
     pub bluetooth: bool,
     pub motherboard: bool,
+    pub services: bool,
 }
 impl Default for Collectors {
     fn default() -> Self {
@@ -33,6 +34,7 @@ impl Default for Collectors {
             docker: true,
             bluetooth: true,
             motherboard: true,
+            services: true,
         }
     }
 }
@@ -132,6 +134,40 @@ pub struct Management {
     pub bluetooth: bool,
     pub wifi_interface: Option<String>,
     pub terminal_cwd: Option<PathBuf>,
+    pub docker: bool,
+    pub systemd_units: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Backups {
+    pub directory: Option<PathBuf>,
+    pub roots: Vec<String>,
+    pub max_archive_bytes: u64,
+    pub max_total_bytes: u64,
+    pub exclude_names: Vec<String>,
+}
+impl Default for Backups {
+    fn default() -> Self {
+        Self {
+            directory: None,
+            roots: vec![],
+            max_archive_bytes: 1024 * 1024 * 1024,
+            max_total_bytes: 5 * 1024 * 1024 * 1024,
+            exclude_names: ["node_modules", "target", ".venv", ".cache", "__pycache__"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+}
+pub fn valid_service(unit: &str) -> bool {
+    unit.len() <= 128
+        && unit.ends_with(".service")
+        && !unit.starts_with('-')
+        && unit
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.@:".contains(&c))
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -157,6 +193,7 @@ pub struct Config {
     pub fan_visibility: FanVisibility,
     pub web: WebConfig,
     pub management: Management,
+    pub backups: Backups,
     pub custom_metrics: Vec<CustomMetric>,
     pub access: Access,
     pub files: Vec<FileRoot>,
@@ -172,6 +209,7 @@ impl Default for Config {
             fan_visibility: FanVisibility::default(),
             web: WebConfig::default(),
             management: Management::default(),
+            backups: Backups::default(),
             custom_metrics: vec![],
             access: Access::default(),
             files: vec![],
@@ -269,6 +307,42 @@ impl Config {
             && (!valid_id(iface) || iface.len() > 15)
         {
             return Err("Invalid Wi-Fi interface name".into());
+        }
+        if self.management.systemd_units.len() > 64
+            || self
+                .management
+                .systemd_units
+                .iter()
+                .any(|unit| !valid_service(unit))
+        {
+            return Err("Invalid management.systemd_units".into());
+        }
+        if let Some(directory) = &self.backups.directory
+            && (!directory.is_absolute()
+                || directory == Path::new("/")
+                || self.backups.roots.is_empty()
+                || !distinct(self.backups.roots.iter().map(String::as_str))
+                || self
+                    .backups
+                    .roots
+                    .iter()
+                    .any(|id| !self.files.iter().any(|root| &root.id == id))
+                || self.files.iter().any(|root| {
+                    root.path.starts_with(directory) || directory.starts_with(&root.path)
+                })
+                || self.backups.max_archive_bytes < 1024 * 1024
+                || self.backups.max_archive_bytes > self.backups.max_total_bytes
+                || self.backups.max_total_bytes > 1024_u64.pow(4)
+                || self.backups.exclude_names.len() > 64
+                || self.backups.exclude_names.iter().any(|name| {
+                    name.is_empty()
+                        || name == "."
+                        || name == ".."
+                        || name.contains('/')
+                        || name.len() > 255
+                }))
+        {
+            return Err("Invalid backup directory, roots or storage limits".into());
         }
         if self.custom_metrics.len() > 64 || self.files.len() > 32 || self.access.keys.len() > 32 {
             return Err(

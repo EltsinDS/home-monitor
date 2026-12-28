@@ -3,16 +3,28 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: sudo bash $0 [--terminal] [--bluetooth] [--wifi-interface INTERFACE]"
+  echo "Usage: sudo bash $0 [--terminal] [--bluetooth] [--wifi-interface INTERFACE] [--docker] [--systemd-unit NAME.service] [--backups] [--backup-root ID]"
   echo "Terminal uses a dedicated non-root user's workspace. Wi-Fi uses wpa_supplicant."
 }
 terminal=false
 bluetooth=false
 wifi=""
+docker_control=false
+backups=false
+units=()
+backup_roots=()
 while (($#)); do
   case "$1" in
     --terminal) terminal=true; shift ;;
     --bluetooth) bluetooth=true; shift ;;
+    --docker) docker_control=true; shift ;;
+    --backups) backups=true; shift ;;
+    --systemd-unit)
+      [[ $# -ge 2 && "$2" =~ ^[a-zA-Z0-9_@.:-]+\.service$ && "$2" != -* ]] || { usage; exit 1; }
+      units+=("$2"); shift 2 ;;
+    --backup-root)
+      [[ $# -ge 2 && "$2" =~ ^[a-zA-Z0-9_-]{1,64}$ ]] || { usage; exit 1; }
+      backups=true; backup_roots+=("$2"); shift 2 ;;
     --wifi-interface)
       [[ $# -ge 2 && "$2" =~ ^[a-zA-Z0-9_-]{1,15}$ ]] || { usage; exit 1; }
       wifi=$2; shift 2 ;;
@@ -20,7 +32,7 @@ while (($#)); do
     *) usage; exit 1 ;;
   esac
 done
-if [[ "$terminal" == false && "$bluetooth" == false && -z "$wifi" ]]; then usage; exit 1; fi
+if [[ "$terminal" == false && "$bluetooth" == false && -z "$wifi" && "$docker_control" == false && "$backups" == false && ${#units[@]} == 0 ]]; then usage; exit 1; fi
 if [[ $(id -u) != 0 ]]; then echo "Run with sudo." >&2; exit 1; fi
 command -v python3 >/dev/null || { echo "Install Python 3 for configuration setup." >&2; exit 1; }
 config=/etc/home-monitor/config.json
@@ -35,7 +47,7 @@ else
   echo "Home Monitor installation not found." >&2; exit 1
 fi
 case "$("$bin" --version)" in
-  "home-monitor 0."[0-3].*) echo "Install Home Monitor 0.4 or newer first." >&2; exit 1 ;;
+  "home-monitor 0."[0-4].*) echo "Install Home Monitor 0.5 or newer first." >&2; exit 1 ;;
 esac
 if [[ -n "$wifi" ]]; then
   [[ -d "/sys/class/net/$wifi" ]] || { echo "Wi-Fi interface not found." >&2; exit 1; }
@@ -45,9 +57,29 @@ fi
 if [[ "$bluetooth" == true ]]; then
   for tool in busctl bluetoothctl; do command -v "$tool" >/dev/null || { echo "Install BlueZ and systemd tools first." >&2; exit 1; }; done
 fi
+if [[ "$docker_control" == true ]]; then command -v docker >/dev/null || { echo "Install Docker first." >&2; exit 1; }; fi
+
+backup_dir=${HOME_MONITOR_BACKUP_DIR:-/var/lib/home-monitor-backups}
+if [[ "$docker_mode" == true && -f /opt/home-monitor-v2/.env ]]; then
+  saved_backup_dir=$(sed -n 's/^HOME_MONITOR_BACKUP_DIR=//p' /opt/home-monitor-v2/.env)
+  backup_dir=${saved_backup_dir:-$backup_dir}
+fi
+if [[ "$backups" == true ]]; then
+  [[ "$backup_dir" =~ ^/[a-zA-Z0-9._/-]+$ && "$backup_dir" != / ]] || { echo "Invalid backup directory." >&2; exit 1; }
+  if [[ "$docker_mode" == true ]]; then
+    uid=$(sed -n 's/^HOME_MONITOR_UID=//p' /opt/home-monitor-v2/.env)
+    gid=$(sed -n 's/^HOME_MONITOR_GID=//p' /opt/home-monitor-v2/.env)
+    install -d -o "${uid:-65534}" -g "${gid:-65534}" -m 0750 "$backup_dir"
+    if ! grep -q '^HOME_MONITOR_BACKUP_DIR=' /opt/home-monitor-v2/.env; then printf 'HOME_MONITOR_BACKUP_DIR=%s\n' "$backup_dir" >> /opt/home-monitor-v2/.env; fi
+  else
+    install -d -o home-monitor-web -g home-monitor -m 0750 "$backup_dir"
+    install -d -m 0755 /etc/systemd/system/home-monitor-web.service.d
+    printf '[Service]\nReadWritePaths=%s\n' "$backup_dir" > /etc/systemd/system/home-monitor-web.service.d/backups.conf
+  fi
+fi
 
 control=false
-if [[ "$bluetooth" == true || -n "$wifi" ]]; then
+if [[ "$bluetooth" == true || -n "$wifi" || "$docker_control" == true || ${#units[@]} -gt 0 ]]; then
   control=true
   cat > /etc/systemd/system/home-monitor-control.service <<UNIT
 [Unit]
@@ -136,10 +168,12 @@ fi
 # Preserve all administrator-managed settings and use an atomic replacement.
 temporary=$(mktemp /etc/home-monitor/config.json.XXXXXX)
 trap 'rm -f -- "$temporary"' EXIT
-python3 - "$config" "$temporary" "$control" "$terminal" "$bluetooth" "$wifi" <<'PY'
+python3 - "$config" "$temporary" "$control" "$terminal" "$bluetooth" "$wifi" "$docker_control" "$backups" "$docker_mode" "$backup_dir" "${#units[@]}" "${units[@]}" "${backup_roots[@]}" <<'PY'
 import json, sys
 from pathlib import Path
-source, target, control, terminal, bluetooth, wifi = sys.argv[1:]
+source, target, control, terminal, bluetooth, wifi, docker_control, backups, docker_mode, backup_dir, unit_count, *items = sys.argv[1:]
+units = items[:int(unit_count)]
+roots = items[int(unit_count):]
 data = json.loads(Path(source).read_text())
 if not any(key.get("role") == "owner" for key in data.get("access", {}).get("keys", [])):
     raise SystemExit("Configure an owner access key before enabling management.")
@@ -152,6 +186,15 @@ if wifi:
     management["wifi_interface"] = wifi
 if terminal == "true":
     management["terminal_socket"] = "/run/home-monitor-terminal/terminal.sock"
+if docker_control == "true":
+    management["docker"] = True
+if units:
+    management["systemd_units"] = list(dict.fromkeys(management.get("systemd_units", []) + units))
+if backups == "true":
+    eligible = roots or [root["id"] for root in data.get("files", []) if root.get("writable")]
+    if not eligible:
+        raise SystemExit("Configure at least one file root for backup first.")
+    data.setdefault("backups", {}).update(directory="/backups" if docker_mode == "true" else backup_dir, roots=list(dict.fromkeys(eligible)))
 Path(target).write_text(json.dumps(data, indent=2) + "\n")
 PY
 chown root:home-monitor "$temporary"; chmod 0640 "$temporary"
@@ -163,15 +206,18 @@ if [[ "$terminal" == true ]]; then systemctl enable --now home-monitor-terminal.
 
 if [[ "$docker_mode" == true ]]; then
   cd /opt/home-monitor-v2
-  python3 - "$config" <<'PY'
+  python3 - "$config" "$backup_dir" <<'PY'
 import json, sys
 from pathlib import Path
-management = json.loads(Path(sys.argv[1]).read_text()).get("management", {})
+data = json.loads(Path(sys.argv[1]).read_text())
+management = data.get("management", {})
 mounts = []
 if management.get("control_socket") == "/run/home-monitor-control/control.sock":
     mounts.append("      - /run/home-monitor-control:/run/home-monitor-control:ro")
 if management.get("terminal_socket") == "/run/home-monitor-terminal/terminal.sock":
     mounts.append("      - /run/home-monitor-terminal:/run/home-monitor-terminal:ro")
+if data.get("backups", {}).get("directory") == "/backups":
+    mounts.append(f"      - {sys.argv[2]}:/backups:rw")
 Path("compose.management.yaml").write_text("services:\n  web:\n    volumes:\n" + "\n".join(mounts) + "\n")
 PY
   compose=(docker compose --project-name home-monitor-v2 -f compose.yaml)

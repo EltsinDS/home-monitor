@@ -12,6 +12,16 @@ All paths below are relative to the configured private HTTP origin and its optio
 | POST | `/api/auth/logout` | Clear browser session; requires `X-Home-Monitor-Request: 1` |
 | GET | `/api/health` | Monitoring access; collector freshness and states, HTTP 503 if stale/unavailable |
 | GET | `/api/snapshot` | Monitoring access; current hardware, services, Bluetooth and custom metrics |
+| GET | `/metrics` | Monitoring access; Prometheus text 0.0.4 metrics and collector states |
+| GET | `/api/alerts` | Owner; alert settings without secrets, active alerts, recent events, channel status |
+| PUT | `/api/alerts` | Owner; replace alert settings with matching revision; optional token/URL field updates |
+| POST | `/api/alerts/telegram/chats` | Owner; discover chats from recent Telegram updates |
+| POST | `/api/alerts/test` | Owner; send a test notification to enabled channels |
+| GET | `/api/backups` | Owner; allowed roots, schedule, archives, storage limits and job status |
+| PUT | `/api/backups` | Owner; save schedule and retention preferences |
+| POST | `/api/backups/create` | Owner; start one archive job, JSON {root} |
+| POST | `/api/backups/delete` | Owner; remove an archive, JSON {root,name} |
+| GET | `/api/backups/download?root=projects&name=...` | Owner; streaming gzip archive attachment |
 | GET | `/api/history?minutes=15` | Monitoring access; time window 15, 60, 360 or 1440 minutes |
 | GET | `/api/files/roots` | Owner or files_readonly |
 | GET | `/api/files/list?root=projects&path=` | Owner or files_readonly; relative slash-separated path |
@@ -40,7 +50,7 @@ History is `{start, end, step, series}`. Each series maps a stable metric ID to 
 
 ## Dashboard preferences
 
-`GET /api/settings` returns `preferences` (revision, default_section, sections, file_start_root and aliases), `editable`, `management`, and `base_path`. Use the latest preferences with `PUT /api/settings`; the server increments the revision and returns the saved document. HTTP 409 means another client has saved a newer revision. Section IDs are overview, hardware, network, devices, containers, files, terminal and settings. The Settings section and at least one monitoring section must remain enabled. The owner may select a configured file root or null (virtual home). Aliases map stable metric UI keys such as `fan:<id>`, `disk:<id>`, `gpu:<id>` to display labels. Server-side preferences are shared with authorized clients and stored separately from administrator configuration.
+`GET /api/settings` returns `preferences` (revision, default_section, sections, file_start_root and aliases), `editable`, `management`, and `base_path`. Use the latest preferences with `PUT /api/settings`; the server increments the revision and returns the saved document. HTTP 409 means another client has saved a newer revision. Section IDs are overview, hardware, network, devices, containers, services, files, terminal, alerts, backups and settings. Existing saved layouts are migrated once to include the new sections. The Settings section and at least one monitoring section must remain enabled. The owner may select a configured file root or null (virtual home). Aliases map stable metric UI keys such as `fan:<id>`, `disk:<id>`, `gpu:<id>` to display labels. Server-side preferences are shared with authorized clients and stored separately from administrator configuration.
 
 ## Host management
 
@@ -56,9 +66,15 @@ The optional `POST /api/manage` accepts typed JSON actions. All require an owner
 {"action":"bluetooth_power","adapter":"hci0","enabled":true}
 ```
 
-Available Wi-Fi actions: wifi_status, wifi_scan, wifi_radio (enabled), wifi_connect (network_id), wifi_disconnect, wifi_reconnect. Bluetooth actions: bluetooth_power (adapter, enabled), bluetooth_scan (adapter), bluetooth_pair, bluetooth_connect, bluetooth_disconnect (adapter and address in MAC format). Replies are `{ok, code, data}`. Unavailable or disabled features return explicit errors, and disruptive Wi-Fi actions return `wired_fallback_required` without a verified wired default route.
+Docker actions use `{"action":"docker","id":"<container-id>","operation":"start"}` and systemd actions use `{"action":"systemd","unit":"my-app.service","operation":"restart"}`. Operations are start, stop and restart. Docker targets must be existing containers and the dashboard is protected. Systemd targets must appear in the administrator allowlist and remote-access services are protected. Available Wi-Fi actions: wifi_status, wifi_scan, wifi_radio (enabled), wifi_connect (network_id), wifi_disconnect, wifi_reconnect. Bluetooth actions: bluetooth_power (adapter, enabled), bluetooth_scan (adapter), bluetooth_pair, bluetooth_connect, bluetooth_disconnect (adapter and address in MAC format). Replies are `{ok, code, data}`. Unavailable or disabled features return explicit errors, and disruptive Wi-Fi actions return `wired_fallback_required` without a verified wired default route.
 
 For the owner terminal, POST an empty JSON object to `/api/terminal/ticket`, then connect to `/api/terminal/ws?ticket=<ticket>` with the owner cookie (or bearer key for non-browser clients). The ticket is single-use, valid for 30 seconds. Access keys must never appear in a URL. Binary WebSocket messages carry UTF-8/terminal bytes in both directions. Text messages from the client carry a JSON array `[columns, rows]`; server text messages report broker errors. Up to two simultaneous sessions, with bounded frames and eight-hour session lifetimes.
+
+## Alerts, integrations and backups
+
+Alert settings are a revisioned owner-only document: enabled, rules (id, metric, enabled, below, threshold, duration_seconds, hysteresis), telegram (enabled, chat_id, token) and webhook (enabled, format, url). GET returns token_configured and url_configured flags, never the secret values. On PUT, omit token or url to retain it, or send an empty string to remove it. The rule metric can use an exact key or one asterisk. A threshold transition generates one event, and a recovery waits for the hysteresis boundary. The collector.stale synthetic metric is 1 when the snapshot is stale. Use GET /api/alerts with an owner key to inspect active events and delivery state.
+
+Backups require an administrator-configured directory, eligible file roots and quotas. Preferences contain revision, enabled, interval_hours (6, 12, 24, 48, 168), retain (1–30) and roots. The archive job returns HTTP 202; poll GET /api/backups for running, last_result and archives. Archives are gzip tar containing regular files and directories only. The dedicated directory must be outside all configured file roots.
 
 ## Configuration
 

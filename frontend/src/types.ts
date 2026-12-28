@@ -6,8 +6,11 @@ export type Section =
   | "network"
   | "devices"
   | "containers"
+  | "services"
   | "files"
   | "terminal"
+  | "alerts"
+  | "backups"
   | "settings";
 export interface Session {
   required: boolean;
@@ -18,6 +21,7 @@ export interface Session {
   session_days: number;
 }
 export interface Preferences {
+  layout_version?: number;
   revision: number;
   default_section: Section;
   sections: Section[];
@@ -27,8 +31,17 @@ export interface Preferences {
 export interface Settings {
   preferences: Preferences;
   editable: boolean;
-  management: { terminal: boolean; bluetooth: boolean; wifi: boolean };
+  management: Management;
   base_path: string;
+}
+export interface Management {
+  terminal: boolean;
+  bluetooth: boolean;
+  wifi: boolean;
+  docker: boolean;
+  systemd: string[];
+  alerts: boolean;
+  backups: boolean;
 }
 export interface Cpu {
   model: string;
@@ -144,12 +157,20 @@ export interface Container {
   Image: string;
   State: string;
   Status: string;
+  protected?: boolean;
   Ports?: string;
   CPUPerc?: string;
   MemUsage?: string;
   MemPerc?: string;
   NetIO?: string;
   BlockIO?: string;
+}
+export interface SystemService {
+  unit: string;
+  load: string;
+  active: string;
+  sub: string;
+  description: string;
 }
 export interface DockerNetwork {
   ID: string;
@@ -183,6 +204,8 @@ export interface Snapshot {
   tailscale: { state: string; self: Peer; peers: Peer[] } | null;
   containers: Container[] | null;
   docker_networks?: DockerNetwork[] | null;
+  services?: SystemService[] | null;
+  metrics?: Record<string, number>;
   bluetooth: {
     state: string;
     adapters: BluetoothAdapter[];
@@ -242,3 +265,59 @@ export interface ManagementReply<T = unknown> {
 export type T = (key: string) => string;
 export type Rename = (key: string, label: string) => void;
 export type Navigate = (section: Section) => void;
+export interface AlertRule {
+  id: string;
+  metric: string;
+  enabled: boolean;
+  below: boolean;
+  threshold: number;
+  duration_seconds: number;
+  hysteresis: number;
+}
+export type WebhookFormat = "json" | "discord" | "slack" | "ntfy";
+export interface AlertSettings {
+  revision: number;
+  enabled: boolean;
+  rules: AlertRule[];
+  telegram: { enabled: boolean; chat_id: string; token_configured: boolean };
+  webhook: { enabled: boolean; format: WebhookFormat; url_configured: boolean };
+}
+export interface AlertEvent {
+  timestamp: number;
+  rule: string;
+  metric: string;
+  value: number;
+  threshold: number;
+  active: boolean;
+}
+export interface AlertStatus {
+  settings: AlertSettings;
+  active: { rule: string; metric: string; since: number; value: number }[];
+  events: AlertEvent[];
+  last_delivery: string | null;
+  available: boolean;
+}
+export interface BackupPreferences {
+  revision: number;
+  enabled: boolean;
+  interval_hours: number;
+  retain: number;
+  roots: string[];
+}
+export interface Archive {
+  root: string;
+  name: string;
+  timestamp: number;
+  size: number;
+}
+export interface BackupStatus {
+  available: boolean;
+  roots: { id: string; label: string }[];
+  preferences: BackupPreferences;
+  archives: Archive[];
+  used_bytes: number;
+  max_total_bytes: number;
+  max_archive_bytes: number;
+  running: string | null;
+  last_result: string | null;
+}

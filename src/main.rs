@@ -1,11 +1,14 @@
 mod agent;
+mod alerts;
 mod auth;
+mod backups;
 mod config;
 mod files;
 mod history;
 mod ipc;
 mod management;
 mod settings;
+mod state_file;
 mod terminal;
 mod web;
 

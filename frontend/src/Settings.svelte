@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { get } from "./api";
-  import type { Preferences, Section, FileRoot, T } from "./types";
+  import type { Preferences, Section, FileRoot, T, Management } from "./types";
+  import Integrations from "./Integrations.svelte";
   let {
     preferences,
     t,
@@ -11,7 +12,7 @@
     preferences: Preferences;
     t: T;
     save: (p: Preferences) => Promise<Preferences>;
-    management: { terminal: boolean; bluetooth: boolean; wifi: boolean };
+    management: Management;
   } = $props();
   let draft = $state<Preferences>(
     untrack(() => JSON.parse(JSON.stringify(preferences))),
@@ -25,8 +26,11 @@
     "network",
     "devices",
     "containers",
+    "services",
     "files",
     "terminal",
+    "alerts",
+    "backups",
     "settings",
   ];
   let ordered = $derived([
@@ -44,6 +48,7 @@
     "network",
     "devices",
     "containers",
+    "services",
   ];
   function mayHide(section: Section) {
     return (
@@ -135,12 +140,18 @@
     >
     <h3>{t("management")}</h3>
     {#each Object.entries(management) as [key, value]}<div class="simple-row">
-        <span>{t(key)}</span><span class="badge {value ? 'good' : ''}"
-          >{t(value ? "available" : "disabled")}</span
+        <span>{t(key)}</span><span
+          class="badge {(Array.isArray(value) ? value.length : value)
+            ? 'good'
+            : ''}"
+          >{Array.isArray(value)
+            ? `${value.length} ${t("services")}`
+            : t(value ? "available" : "disabled")}</span
         >
       </div>{/each}
   </div>
 </div>
+{#if management.alerts}<Integrations {t} />{/if}
 <h2 class="subheading">{t("aliases")}</h2>
 <div class="card">
   {#each Object.entries(draft.aliases) as [id, label]}<div class="simple-row">

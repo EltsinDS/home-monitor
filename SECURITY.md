@@ -6,4 +6,10 @@ The HTTP process runs without root privileges or Linux capabilities. Its filesys
 
 Host management is disabled by default. When enabled, the web process receives only dedicated group-restricted Unix socket mounts. The root control broker accepts a fixed, typed set of validated Wi-Fi and Bluetooth actions without evaluating shell commands. A separate terminal broker runs as a dedicated non-root account with no administrative groups, a private config without access keys, NoNewPrivileges, and bounded systemd resources. Owner authorization and a single-use, 30-second ticket protect WebSocket upgrades. Terminal input/output is a real interactive shell under that account, so grant workspace permissions carefully. Revoke a key and restart the web service to terminate active sessions. Keep private-network access in force and use HTTPS Secure cookies when available.
 
+Docker and systemd control remain opt-in in the root broker. Existing container IDs and explicitly allowlisted service names are validated; the dashboard, Docker daemon and remote-access services are protected. No arbitrary command or Docker create/exec operation is exposed.
+
+Alerts and integration credentials are stored in the dedicated UI state directory with mode 0600. Owner-only endpoints omit saved secrets from read responses. The Telegram destination is fixed to the official API. Webhook URLs require HTTPS and public DNS addresses, DNS results are pinned for the request, and redirects and HTTP proxies are disabled. The application stores no integration credentials in browser storage.
+
+Backup archives run under the web account, include only explicitly permitted file roots, skip symlinks and special files, and have bounded size and retention. Only owners can start, list, download or delete archives. Protect the backup directory at the operating-system level and use encrypted off-host storage for sensitive archival data.
+
 The repository accepts security reports via GitHub private vulnerability reporting. Please include affected version, reproduction steps and impact, without live credentials or private host data.

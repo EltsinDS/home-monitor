@@ -86,7 +86,12 @@ fn component(name: &str) -> io::Result<CString> {
     CString::new(name)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid path component"))
 }
-fn open_at(parent: &File, name: &CString, flags: i32, mode: libc::mode_t) -> io::Result<File> {
+pub(crate) fn open_at(
+    parent: &File,
+    name: &CString,
+    flags: i32,
+    mode: libc::mode_t,
+) -> io::Result<File> {
     let fd = unsafe {
         libc::openat(
             parent.as_raw_fd(),
@@ -101,7 +106,7 @@ fn open_at(parent: &File, name: &CString, flags: i32, mode: libc::mode_t) -> io:
         Ok(unsafe { File::from_raw_fd(fd) })
     }
 }
-fn directory(root: &Root, path: &str) -> io::Result<File> {
+pub(crate) fn directory(root: &Root, path: &str) -> io::Result<File> {
     let mut dir = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)

@@ -22,22 +22,31 @@ const SECTIONS: &[&str] = &[
     "network",
     "devices",
     "containers",
+    "services",
     "files",
     "terminal",
+    "alerts",
+    "backups",
     "settings",
 ];
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
+    #[serde(default = "legacy_layout")]
+    pub layout_version: u8,
     pub revision: u64,
     pub default_section: String,
     pub sections: Vec<String>,
     pub file_start_root: Option<String>,
     pub aliases: BTreeMap<String, String>,
 }
+fn legacy_layout() -> u8 {
+    1
+}
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            layout_version: 2,
             revision: 0,
             default_section: "overview".into(),
             sections: SECTIONS.iter().map(|s| s.to_string()).collect(),
@@ -58,7 +67,7 @@ impl Preferences {
         self.sections.iter().any(|s| {
             matches!(
                 s.as_str(),
-                "overview" | "hardware" | "network" | "devices" | "containers"
+                "overview" | "hardware" | "network" | "devices" | "containers" | "services"
             )
         }) && self.sections.iter().any(|s| s == "settings")
             && self
@@ -88,7 +97,7 @@ async fn get_settings(State(state): State<Arc<Settings>>, headers: HeaderMap) ->
         return error(StatusCode::UNAUTHORIZED, "Access key required");
     }
     let prefs = state.prefs.lock().await.clone();
-    Json(serde_json::json!({"preferences":prefs,"editable":state.path.is_some()&&state.auth.identity(&headers).is_some_and(|i|i.role==Role::Owner),"management":{"terminal":state.config.management.terminal_socket.is_some(),"bluetooth":state.config.management.control_socket.is_some()&&state.config.management.bluetooth,"wifi":state.config.management.control_socket.is_some()&&state.config.management.wifi_interface.is_some()},"base_path":state.config.web.base_path})).into_response()
+    Json(serde_json::json!({"preferences":prefs,"editable":state.path.is_some()&&state.auth.identity(&headers).is_some_and(|i|i.role==Role::Owner),"management":{"terminal":state.config.management.terminal_socket.is_some(),"bluetooth":state.config.management.control_socket.is_some()&&state.config.management.bluetooth,"wifi":state.config.management.control_socket.is_some()&&state.config.management.wifi_interface.is_some(),"docker":state.config.management.control_socket.is_some()&&state.config.management.docker,"systemd":if state.config.management.control_socket.is_some(){state.config.management.systemd_units.clone()}else{vec![]},"alerts":state.config.web.state_dir.is_some(),"backups":state.config.web.state_dir.is_some()&&state.config.backups.directory.is_some()},"base_path":state.config.web.base_path})).into_response()
 }
 async fn save(
     State(state): State<Arc<Settings>>,
@@ -118,6 +127,7 @@ async fn save(
         );
     }
     prefs.revision = previous.revision.saturating_add(1);
+    prefs.layout_version = 2;
     let tmp = path.with_extension("tmp");
     let bytes = match serde_json::to_vec_pretty(&prefs) {
         Ok(bytes) => bytes,
@@ -144,6 +154,20 @@ pub fn router(config: Arc<Config>, auth: Arc<Auth>) -> Router {
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str::<Preferences>(&s).ok())
         .unwrap_or_default();
+    if prefs.layout_version < 2 {
+        let position = prefs
+            .sections
+            .iter()
+            .position(|s| s == "settings")
+            .unwrap_or(prefs.sections.len());
+        let missing: Vec<_> = ["services", "alerts", "backups"]
+            .into_iter()
+            .filter(|s| !prefs.sections.iter().any(|section| section == s))
+            .map(str::to_owned)
+            .collect();
+        prefs.sections.splice(position..position, missing);
+        prefs.layout_version = 2;
+    }
     // A removed file root should reset only the starting folder, preserving other preferences.
     if prefs
         .file_start_root

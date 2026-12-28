@@ -5,6 +5,9 @@
   import Network from "./Network.svelte";
   import Devices from "./Devices.svelte";
   import Containers from "./Containers.svelte";
+  import Services from "./Services.svelte";
+  import Alerts from "./Alerts.svelte";
+  import Backups from "./Backups.svelte";
   import Files from "./Files.svelte";
   import SettingsPanel from "./Settings.svelte";
   import { get, send, ApiError } from "./api";
@@ -28,8 +31,7 @@
     zh: "中文",
     ja: "日本語",
   };
-  const initial =
-    localStorage.getItem("hm-language") || navigator.language.split("-")[0];
+  const initial = localStorage.getItem("hm-language") || "en";
   let locale = $state(locales[initial] ? initial : "en");
   let t = $derived(
     (key: string) => locales[locale]?.[key] || locales.en[key] || key,
@@ -66,8 +68,11 @@
     network: "⇄",
     devices: "◉",
     containers: "◇",
+    services: "⚙",
     files: "▰",
     terminal: "›_",
+    alerts: "♢",
+    backups: "▣",
     settings: "⚙",
   };
   let navigation = $derived(
@@ -79,8 +84,11 @@
         "network",
         "devices",
         "containers",
+        "services",
         "files",
         "terminal",
+        "alerts",
+        "backups",
         "settings",
       ] as Section[])
     ).filter((s) =>
@@ -88,13 +96,16 @@
         ? session?.files
         : s === "settings"
           ? editable
-          : s === "terminal"
-            ? session?.role === "owner" && settings?.management.terminal
-            : true,
+          : s === "alerts" || s === "backups"
+            ? session?.role === "owner" && settings?.management[s]
+            : s === "terminal"
+              ? session?.role === "owner" && settings?.management.terminal
+              : true,
     ),
   );
   function navigate(section: Section) {
     if (!navigation.includes(section)) return;
+    if (active !== section) window.scrollTo(0, 0);
     active = section;
     if (section === "terminal") {
       terminalOpened = true;
@@ -310,7 +321,7 @@
         <span class="dot {data && !stale ? 'good' : stale ? 'bad' : ''}"
         ></span><span
           >{stale ? t("stale") : data ? t("healthy") : t("connecting")}</span
-        ><small>v0.4.0</small>
+        ><small>v0.5.0</small>
       </div>
     </aside>
     <div class="workspace">
@@ -408,6 +419,26 @@
             {alias}
             {rename}
             {editable}
+            managed={session?.role === "owner" && !!settings?.management.docker}
+            {refresh}
+          />
+        {:else if data && active === "services"}<Services
+            {data}
+            {t}
+            {refresh}
+            allowed={session?.role === "owner"
+              ? settings?.management.systemd || []
+              : []}
+          />
+        {:else if active === "alerts" && session?.role === "owner"}<Alerts
+            {data}
+            {t}
+            {locale}
+            {navigate}
+          />
+        {:else if active === "backups" && session?.role === "owner"}<Backups
+            {t}
+            {locale}
           />
         {:else if settings && active === "files" && session?.files}<Files
             {t}

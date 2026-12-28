@@ -1,5 +1,6 @@
 <script lang="ts">
   import RenameButton from "./Rename.svelte";
+  import { send } from "./api";
   import type { Snapshot, T, Rename } from "./types";
   let {
     data,
@@ -7,13 +8,41 @@
     alias,
     rename,
     editable,
+    managed,
+    refresh,
   }: {
     data: Snapshot;
     t: T;
     alias: (id: string, fallback: string) => string;
     rename: Rename;
     editable: boolean;
+    managed: boolean;
+    refresh: () => void;
   } = $props();
+  let busy = $state("");
+  let message = $state("");
+  async function manage(
+    id: string,
+    name: string,
+    operation: "start" | "stop" | "restart",
+  ) {
+    if (
+      busy ||
+      !window.confirm(t("confirmOperation") + " " + name + " · " + t(operation))
+    )
+      return;
+    busy = id;
+    message = "";
+    try {
+      await send("api/manage", { action: "docker", id, operation });
+      message = t("done");
+      refresh();
+    } catch (e) {
+      message = t(e instanceof Error ? e.message : "operationFailed");
+    } finally {
+      busy = "";
+    }
+  }
 </script>
 
 <div class="section-heading">
@@ -26,6 +55,7 @@
     </p>
   </div>
 </div>
+{#if message}<p class="notice">{message}</p>{/if}
 <div class="table-wrap">
   <table>
     <thead
@@ -44,13 +74,37 @@
           ><td>{c.CPUPerc || "—"}</td><td>{c.MemUsage || "—"}</td><td
             >{c.Ports || "—"}</td
           ><td
-            ><RenameButton
-              id={`container:${c.Names}`}
-              label={alias(`container:${c.Names}`, c.Names)}
-              {editable}
-              {rename}
-              {t}
-            /></td
+            ><div class="button-row">
+              {#if managed}
+                {#if c.protected}<span class="badge"
+                    >{t("protectedResource")}</span
+                  >
+                {:else if c.State === "running"}<button
+                    class="quiet-button"
+                    disabled={!!busy}
+                    onclick={() => manage(c.ID, c.Names, "restart")}
+                    >{t("restart")}</button
+                  ><button
+                    class="quiet-button danger"
+                    disabled={!!busy}
+                    onclick={() => manage(c.ID, c.Names, "stop")}
+                    >{t("stop")}</button
+                  >
+                {:else}<button
+                    class="quiet-button"
+                    disabled={!!busy}
+                    onclick={() => manage(c.ID, c.Names, "start")}
+                    >{t("start")}</button
+                  >{/if}
+              {/if}
+              <RenameButton
+                id={`container:${c.Names}`}
+                label={alias(`container:${c.Names}`, c.Names)}
+                {editable}
+                {rename}
+                {t}
+              />
+            </div></td
           ></tr
         >{:else}<tr
           ><td colspan="6" class="empty"

@@ -1,6 +1,6 @@
 # Home Monitor
 
-Lightweight open-source Linux server monitoring and management dashboard for home labs, NAS machines and development servers. A Rust backend serves a responsive Svelte and TypeScript interface. Monitor CPU, RAM, GPU, disk health, fan RPM, motherboard sensors, network interfaces, Tailscale, Docker and Bluetooth. Optional owner-only management includes Wi-Fi, Bluetooth, file browsing and an interactive browser terminal. No external monitoring database or cloud account is required.
+Lightweight open-source Linux server monitoring and management dashboard for home labs, NAS machines and development servers. A Rust backend serves a responsive Svelte and TypeScript interface. Monitor CPU, RAM, GPU, disk health, fan RPM, motherboard sensors, network interfaces, Tailscale, Docker, systemd and Bluetooth. Optional owner-only management includes Wi-Fi, Bluetooth, existing containers and permitted services, file browsing, an interactive browser terminal, scheduled backups and threshold alerts. No external monitoring database or cloud account is required.
 
 Available in English, Russian, Spanish, Simplified Chinese, French, German, Brazilian Portuguese and Japanese.
 
@@ -115,6 +115,8 @@ curl -fL https://github.com/EltsinDS/home-monitor/releases/latest/download/home-
 curl -fL https://github.com/EltsinDS/home-monitor/releases/latest/download/home-monitor-enable-management.sh.sha256 -o home-monitor-enable-management.sh.sha256
 sha256sum -c home-monitor-enable-management.sh.sha256
 sudo bash home-monitor-enable-management.sh --terminal --bluetooth
+# Optional management of existing containers and explicitly permitted services:
+sudo bash home-monitor-enable-management.sh --docker --systemd-unit my-app.service
 # For a host managed by wpa_supplicant, inspect the interface first:
 ip link
 sudo bash home-monitor-enable-management.sh --wifi-interface wlp2s0
@@ -125,8 +127,32 @@ From a source checkout, use `sudo bash deploy/enable-management.sh` with the sam
 - Bluetooth can power adapters on/off, scan using a single adapter, and request pairing, connect or disconnect for known devices. Devices requiring passkey confirmation may need a local BlueZ pairing agent.
 - Wi-Fi can scan, show status, reconnect, switch between existing saved profiles and enable/disable its radio. Changes that would disconnect the active Wi-Fi require a live wired default route verified via a gateway ping. Create new saved profiles using the host's network configuration tools.
 - The terminal uses xterm.js with a real Linux PTY. It runs under a dedicated `home-monitor-terminal` account with its own workspace, no administrative groups and `NoNewPrivileges`. Its working directory is normally `/var/lib/home-monitor-terminal/workspace`. Grant selected project permissions with normal filesystem permissions or scoped ACLs. Terminal access is owner-only and limited to two sessions, each up to eight hours. Keep the terminal account out of sudo, Docker, LXD and other administrative groups. The owner can browse the terminal workspace in Files if an administrator explicitly adds it as a file root.
+- Docker management supports starting, stopping and restarting existing containers. The dashboard's own containers are protected. The broker does not expose container creation, execution or the Docker socket to the web process.
+- The Services tab monitors systemd units. Only units explicitly approved in `management.systemd_units` can be controlled. Essential remote-access and dashboard services are protected.
 
 The web service reaches the approved brokers over group-protected Unix sockets. The control broker uses validated fixed operations and no arbitrary shell commands. The terminal broker runs separately from the root collector and root control broker. To disable a feature, clear its corresponding `management` field in configuration, stop and disable the matching broker when unused, then restart or recreate the web service. Docker socket directory mounts are in `/opt/home-monitor-v2/compose.management.yaml`.
+
+### Alerts and integrations
+
+Open **Alerts** as the owner to enable and customize metric threshold rules. Rules have a comparison direction, threshold, dwell time and hysteresis. Missing readings do not trigger numerical threshold alerts. A collector freshness rule detects when the local agent stops updating while the dashboard is still running. Recent events and active alerts are persisted in the private UI state directory; the recent event list is bounded to 200 entries.
+
+In **Settings → Integrations**, configure Telegram or an HTTPS webhook. For Telegram, create a dedicated bot using BotFather, send `/start` to it, enter the bot token, find your chat, select it, enable notifications, and send a test. Tokens are masked after saving and never returned by the settings API. Webhook formats include generic JSON, Discord, Slack and ntfy. Webhook destinations must resolve to public HTTPS addresses; redirects and private/loopback endpoints are blocked. Only enabled channels receive alerts, and alerts are sent on transitions into and out of the threshold condition. Use the private HTTPS dashboard for entering integration credentials.
+
+### File backups
+
+Optional bounded backups are available after the administrator has configured file roots:
+
+```sh
+sudo bash home-monitor-enable-management.sh --backups --backup-root projects
+```
+
+Repeat `--backup-root` for each eligible root. If omitted, `--backups` selects writable file roots. By default, backup archives are stored in `/var/lib/home-monitor-backups` on the host. A Docker deployment mounts this directory as `/backups`; set `HOME_MONITOR_BACKUP_DIR` on initial setup to use a dedicated disk. The administrator sets `backups.max_archive_bytes` (default 1 GiB) and `backups.max_total_bytes` (default 5 GiB) in configuration.
+
+The owner may create and download gzip-compressed tar archives, delete an archive with confirmation, select scheduled roots and set an interval and retention count. Scheduling starts when enabled. The worker runs as the non-root web account and backs up regular files and directories only; symlinks, special files and configured build/cache directory names are skipped. The archive is finalized atomically, and retention prunes older archives only after a successful new backup. An archive that would exceed the storage budget fails with an explicit status. These are file-level backups; live databases need application-consistent dumps. For protection against disk or host loss, copy archives to separate encrypted storage.
+
+### Monitoring multiple servers
+
+The versioned API exposes `/metrics` in Prometheus text format under the configured base path. Use a separate `viewer` bearer key per monitored host and scrape over a private HTTPS network. This allows a Prometheus/Grafana installation or a hosting provider's own backend to aggregate metrics from multiple servers. See [hosting integration architecture](docs/HOSTING.md) for a roadmap toward a multi-tenant control plane.
 
 ### History and resource maintenance
 
