@@ -1,4 +1,5 @@
 //! Persistent local threshold alerts and opt-in outbound notification channels.
+mod messages;
 mod retry;
 use crate::{
     auth::{Auth, csrf},
@@ -217,6 +218,8 @@ struct WebhookInput {
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Event {
+    #[serde(skip)]
+    units: Vec<String>,
     timestamp: u64,
     rule: String,
     metric: String,
@@ -226,6 +229,8 @@ struct Event {
 }
 #[derive(Clone, Deserialize, Serialize)]
 struct Active {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    units: Vec<String>,
     rule: String,
     metric: String,
     since: u64,
@@ -553,7 +558,20 @@ async fn deliver(
     let mut retry_delay = None;
     let mut results = Vec::new();
     if s.telegram.enabled {
-        let body = telegram_message(&s.telegram, text);
+        let ru = std::env::var("HOME_MONITOR_TELEGRAM_LANGUAGE").as_deref() == Ok("ru");
+        let notification = if test {
+            format!(
+                "🔔 Home Monitor — {hostname}\n{}",
+                if ru {
+                    "Тестовое уведомление"
+                } else {
+                    "Test notification"
+                }
+            )
+        } else {
+            messages::render(hostname, events, ru, messages::include_names())
+        };
+        let body = telegram_message(&s.telegram, &notification);
         let result = telegram_call(&s.telegram.token, "sendMessage", body).await;
         if let Err(TelegramFailure::Retry(delay)) = &result {
             retry_delay = Some(*delay);
@@ -655,6 +673,7 @@ fn evaluate(data: &mut Stored, snapshot: &Value, at: u64) -> (Vec<Event>, HashSe
             if let Some(active) = data.active.get_mut(&key) {
                 active.value = *value;
                 if rule.recovered(*value) {
+                    let units = active.units.clone();
                     data.active.remove(&key);
                     data.pending.remove(&key);
                     out.push(Event {
@@ -664,14 +683,21 @@ fn evaluate(data: &mut Stored, snapshot: &Value, at: u64) -> (Vec<Event>, HashSe
                         value: *value,
                         threshold: rule.threshold,
                         active: false,
+                        units,
                     });
                 }
             } else if rule.triggered(*value) {
                 let since = *data.pending.entry(key.clone()).or_insert(at);
                 if at.saturating_sub(since) >= rule.duration_seconds && data.active.len() < 256 {
+                    let units = if metric == "services.failed" && messages::include_names() {
+                        messages::failed_units(snapshot)
+                    } else {
+                        Vec::new()
+                    };
                     data.active.insert(
                         key.clone(),
                         Active {
+                            units: units.clone(),
                             rule: rule.id.clone(),
                             metric: metric.clone(),
                             since,
@@ -686,6 +712,7 @@ fn evaluate(data: &mut Stored, snapshot: &Value, at: u64) -> (Vec<Event>, HashSe
                         value: *value,
                         threshold: rule.threshold,
                         active: true,
+                        units,
                     });
                 }
             } else {
@@ -847,8 +874,25 @@ mod tests {
         );
     }
     #[test]
+    fn service_recovery_requires_threshold_and_keeps_context_after_restart() {
+        let mut data = Stored::default();
+        let sample = |n| json!({"timestamp":100,"metrics":{"services.failed":n}});
+        data.settings
+            .rules
+            .retain(|rule| rule.metric == "services.failed");
+        data.settings.rules[0].duration_seconds = 0;
+        assert!(evaluate(&mut data, &sample(2), 100).0[0].active);
+        data.active.values_mut().next().unwrap().units = vec!["demo.service".into()];
+        let mut reloaded: Stored = serde_json::from_value(json!(data)).unwrap();
+        assert!(evaluate(&mut reloaded, &sample(1), 110).0.is_empty());
+        let e = &evaluate(&mut reloaded, &sample(0), 120).0[0];
+        assert!(!e.active);
+        assert_eq!(e.units, ["demo.service"]);
+    }
+    #[test]
     fn json_alert_contract() {
         let event = Event {
+            units: Vec::new(),
             timestamp: 42,
             rule: "cpu".into(),
             metric: "cpu.temp".into(),

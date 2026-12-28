@@ -14,6 +14,12 @@ With Secure cookies enabled, an authenticated owner can create a one-time sign-i
 
 Open Settings → Integrations. For Telegram, create a dedicated bot using BotFather, send it `/start`, enter its token and discover recent chats. Select your chat explicitly and send a test notification. Enable alerts and configure the desired rules in Alerts. For other destinations use a supported HTTPS webhook format. Integration credentials are stored in the dedicated UI state directory; read endpoints omit saved secrets.
 
+### Telegram message details
+
+Set `HOME_MONITOR_TELEGRAM_LANGUAGE=ru` on the web process for Russian notifications. English is the default. Telegram uses separate alert and recovery indicators, metric labels and units. Webhook payloads keep their existing format.
+
+For trusted chats only, set `HOME_MONITOR_TELEGRAM_UNITS=true` to include up to three validated systemd service names when the failed service count triggers an alert. Names can reveal workload identifiers. The initial names stay in private active state across restarts and appear on retries and recovery as historical context. Logs, command lines and descriptions are omitted. An existing incident without names still reports the count. Recovery tracks the configured aggregate threshold. With the default rule, a change from two failures to one does not clear the alert.
+
 ### Missed Telegram alerts
 
 When the bot cannot connect, receives a server error or hits a rate limit, the monitor schedules up to three further attempts for active alerts. Delays start at 10, 30 and 90 seconds after each failure. A [Telegram retry delay](https://core.telegram.org/bots/api#responseparameters) can extend the wait. New events take priority on the ten-second evaluation loop.
