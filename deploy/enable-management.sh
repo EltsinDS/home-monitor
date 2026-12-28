@@ -111,11 +111,7 @@ RequiresMountsFor=$terminal_home/workspace
 User=home-monitor-terminal
 Group=$terminal_group
 UMask=0007
-RuntimeDirectory=home-monitor-terminal
-RuntimeDirectoryMode=0750
-RuntimeDirectoryPreserve=yes
-ExecStartPre=+/usr/bin/chgrp home-monitor /run/home-monitor-terminal
-ExecStartPre=+/usr/bin/chmod 2750 /run/home-monitor-terminal
+ExecStartPre=+/usr/bin/install -d -o home-monitor-terminal -g home-monitor -m 2750 /run/home-monitor-terminal
 Environment=HOME_MONITOR_CONFIG=/etc/home-monitor-terminal/config.json
 ExecStart=$bin terminal
 Restart=on-failure
