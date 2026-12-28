@@ -11,7 +11,7 @@ on:
         description: Published release tag
         type: string
         required: true
-        default: v0.4.0
+        default: v0.5.1
 permissions:
   contents: read
 jobs:
@@ -103,6 +103,44 @@ jobs:
           else: raise SystemExit('Terminal broker not ready')
           assert len(ticket)==64
           print('Owner-only terminal broker available and isolated from owner key')
+          PY
+      - name: Verify native file backups and storage isolation
+        run: |
+          sudo install -d -o home-monitor-web -g home-monitor -m 0750 /var/lib/home-monitor-smoke-files
+          printf 'backup fixture\n' | sudo tee /var/lib/home-monitor-smoke-files/example.txt >/dev/null
+          sudo ln -s /etc/home-monitor/file-token /var/lib/home-monitor-smoke-files/secret-link
+          sudo python3 - <<'PY'
+          import json, pathlib
+          path=pathlib.Path('/etc/home-monitor/config.json')
+          config=json.loads(path.read_text())
+          config['files'].append({'id':'smoke','label':'Fixture','path':'/var/lib/home-monitor-smoke-files','writable':True})
+          path.write_text(json.dumps(config))
+          PY
+          sudo bash home-monitor-enable-management.sh --backup-root smoke
+          sudo python3 - <<'PY'
+          import io,json,pathlib,tarfile,time,urllib.request,urllib.parse
+          base='http://127.0.0.1:19891'
+          key=pathlib.Path('/etc/home-monitor/file-token').read_text().strip()
+          headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'}
+          def get(path):
+              return json.load(urllib.request.urlopen(urllib.request.Request(base+path,headers=headers),timeout=5))
+          for i in range(20):
+              try:
+                  assert get('/api/backups')['available']; break
+              except OSError: time.sleep(1)
+          else: raise SystemExit('Backup endpoint unavailable')
+          with urllib.request.urlopen(urllib.request.Request(base+'/api/backups/create',headers=headers,data=b'{"root":"smoke"}',method='POST'),timeout=5) as r: assert r.status==202
+          for i in range(30):
+              state=get('/api/backups')
+              if state['archives']: break
+              time.sleep(1)
+          else: raise SystemExit('Backup failed: '+str(state['last_result']))
+          entry=state['archives'][0]
+          data=urllib.request.urlopen(urllib.request.Request(base+'/api/backups/download?'+urllib.parse.urlencode({'root':entry['root'],'name':entry['name']}),headers=headers),timeout=10).read()
+          with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as archive:
+              assert archive.getnames()==['example.txt']
+              assert archive.extractfile('example.txt').read()==b'backup fixture\n'
+          print('Native file backup and symlink protection verified')
           PY
       - name: Stop native services
         if: always()

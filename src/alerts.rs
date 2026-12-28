@@ -1,0 +1,750 @@
+//! Persistent local threshold alerts and opt-in outbound notification channels.
+use crate::{
+    auth::{Auth, csrf},
+    config::Role,
+    now, state_file,
+};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use reqwest::{Client, Url};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet, VecDeque},
+    net::{IpAddr, Ipv4Addr},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    sync::{Mutex, Semaphore},
+    time::{interval, timeout},
+};
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    id: String,
+    metric: String,
+    enabled: bool,
+    #[serde(default)]
+    below: bool,
+    threshold: f64,
+    duration_seconds: u64,
+    hysteresis: f64,
+}
+impl Rule {
+    fn valid(&self) -> bool {
+        !self.id.is_empty()
+            && self.id.len() <= 64
+            && self
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            && !self.metric.is_empty()
+            && self.metric.len() <= 256
+            && !self.metric.chars().any(char::is_control)
+            && self.metric.matches('*').count() <= 1
+            && self.threshold.is_finite()
+            && self.hysteresis.is_finite()
+            && self.hysteresis >= 0.0
+            && self.duration_seconds <= 86400
+    }
+    fn matches(&self, metric: &str) -> bool {
+        if let Some((start, end)) = self.metric.split_once('*') {
+            metric.len() >= start.len() + end.len()
+                && metric.starts_with(start)
+                && metric.ends_with(end)
+        } else {
+            self.metric == metric
+        }
+    }
+    fn triggered(&self, value: f64) -> bool {
+        if self.below {
+            value <= self.threshold
+        } else {
+            value >= self.threshold
+        }
+    }
+    fn recovered(&self, value: f64) -> bool {
+        if self.below {
+            value > self.threshold + self.hysteresis
+        } else {
+            value < self.threshold - self.hysteresis
+        }
+    }
+}
+fn default_rules() -> Vec<Rule> {
+    [
+        ("cpu-temp", "cpu.temperature", 85., 60, 3., false, true),
+        ("gpu-temp", "gpu.*.temperature", 85., 60, 3., false, true),
+        ("memory", "memory.usage", 90., 120, 5., false, true),
+        (
+            "disk-space",
+            "filesystem.*.usage",
+            90.,
+            120,
+            3.,
+            false,
+            true,
+        ),
+        ("disk-temp", "disk.*.temperature", 65., 60, 3., false, true),
+        ("cpu-load", "cpu.usage", 95., 300, 5., false, true),
+        ("fan-stop", "fan.*.rpm", 1., 60, 100., true, false),
+        ("services", "services.failed", 1., 60, 0., false, true),
+        (
+            "collector-stale",
+            "collector.stale",
+            1.,
+            60,
+            0.,
+            false,
+            true,
+        ),
+    ]
+    .into_iter()
+    .map(
+        |(id, metric, threshold, duration_seconds, hysteresis, below, enabled)| Rule {
+            id: id.into(),
+            metric: metric.into(),
+            threshold,
+            duration_seconds,
+            hysteresis,
+            below,
+            enabled,
+        },
+    )
+    .collect()
+}
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Telegram {
+    enabled: bool,
+    token: String,
+    chat_id: String,
+}
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Webhook {
+    enabled: bool,
+    url: String,
+    format: WebhookFormat,
+}
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WebhookFormat {
+    #[default]
+    Json,
+    Discord,
+    Slack,
+    Ntfy,
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct AlertSettings {
+    revision: u64,
+    enabled: bool,
+    rules: Vec<Rule>,
+    telegram: Telegram,
+    webhook: Webhook,
+}
+impl Default for AlertSettings {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            enabled: true,
+            rules: default_rules(),
+            telegram: Telegram::default(),
+            webhook: Webhook::default(),
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingsInput {
+    revision: u64,
+    enabled: bool,
+    rules: Vec<Rule>,
+    telegram: TelegramInput,
+    webhook: WebhookInput,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TelegramInput {
+    enabled: bool,
+    chat_id: String,
+    token: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebhookInput {
+    enabled: bool,
+    format: WebhookFormat,
+    url: Option<String>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Event {
+    timestamp: u64,
+    rule: String,
+    metric: String,
+    value: f64,
+    threshold: f64,
+    active: bool,
+}
+#[derive(Clone, Deserialize, Serialize)]
+struct Active {
+    rule: String,
+    metric: String,
+    since: u64,
+    value: f64,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Stored {
+    settings: AlertSettings,
+    active: BTreeMap<String, Active>,
+    events: VecDeque<Event>,
+    last_delivery: Option<String>,
+    #[serde(skip)]
+    pending: BTreeMap<String, u64>,
+}
+struct Alerts {
+    auth: Arc<Auth>,
+    file: Option<PathBuf>,
+    snapshot: PathBuf,
+    data: Mutex<Stored>,
+    outbound: Semaphore,
+}
+fn error(status: StatusCode, code: &str) -> Response {
+    (status, Json(json!({"error":code}))).into_response()
+}
+fn owner(auth: &Auth, headers: &HeaderMap, mutation: bool) -> bool {
+    auth.identity(headers)
+        .is_some_and(|i| i.role == Role::Owner && (!mutation || !i.cookie || csrf(headers)))
+}
+fn valid_token(token: &str) -> bool {
+    let Some((id, secret)) = token.split_once(':') else {
+        return false;
+    };
+    token.len() <= 200
+        && !id.is_empty()
+        && id.bytes().all(|c| c.is_ascii_digit())
+        && secret.len() >= 15
+        && secret
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+}
+fn valid_webhook(value: &str, format: WebhookFormat) -> bool {
+    if value.len() > 2048 {
+        return false;
+    }
+    let Ok(url) = Url::parse(value) else {
+        return false;
+    };
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url
+            .host_str()
+            .is_some_and(|h| h.parse::<IpAddr>().is_ok() || h == "localhost" || !h.contains('.'))
+    {
+        return false;
+    }
+    match format {
+        WebhookFormat::Discord => {
+            url.host_str() == Some("discord.com") && url.path().starts_with("/api/webhooks/")
+        }
+        WebhookFormat::Slack => {
+            url.host_str() == Some("hooks.slack.com") && url.path().starts_with("/services/")
+        }
+        _ => true,
+    }
+}
+fn valid_settings(s: &AlertSettings) -> bool {
+    let mut ids = HashSet::new();
+    s.rules.len() <= 32
+        && s.rules
+            .iter()
+            .all(|rule| rule.valid() && ids.insert(&rule.id))
+        && (s.telegram.token.is_empty() || valid_token(&s.telegram.token))
+        && (s.telegram.chat_id.is_empty() || s.telegram.chat_id.parse::<i64>().is_ok())
+        && (!s.telegram.enabled
+            || valid_token(&s.telegram.token) && s.telegram.chat_id.parse::<i64>().is_ok())
+        && (s.webhook.url.is_empty() || valid_webhook(&s.webhook.url, s.webhook.format))
+        && (!s.webhook.enabled || valid_webhook(&s.webhook.url, s.webhook.format))
+}
+fn public_settings(s: &AlertSettings) -> Value {
+    json!({"revision":s.revision,"enabled":s.enabled,"rules":s.rules,
+        "telegram":{"enabled":s.telegram.enabled,"token_configured":!s.telegram.token.is_empty(),"chat_id":s.telegram.chat_id},
+        "webhook":{"enabled":s.webhook.enabled,"url_configured":!s.webhook.url.is_empty(),"format":s.webhook.format}})
+}
+fn persist(state: &Alerts, data: &Stored) -> bool {
+    state
+        .file
+        .as_ref()
+        .is_some_and(|file| state_file::save(file, data).is_ok())
+}
+async fn get_alerts(State(state): State<Arc<Alerts>>, headers: HeaderMap) -> Response {
+    if !owner(&state.auth, &headers, false) {
+        return error(StatusCode::FORBIDDEN, "accessDenied");
+    }
+    let data = state.data.lock().await;
+    Json(json!({"settings":public_settings(&data.settings),"active":data.active.values().collect::<Vec<_>>(),"events":data.events,"last_delivery":data.last_delivery,"available":state.file.is_some()})).into_response()
+}
+async fn save_alerts(
+    State(state): State<Arc<Alerts>>,
+    headers: HeaderMap,
+    Json(input): Json<SettingsInput>,
+) -> Response {
+    if !owner(&state.auth, &headers, true) {
+        return error(StatusCode::FORBIDDEN, "accessDenied");
+    }
+    if state.file.is_none() {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    }
+    let mut data = state.data.lock().await;
+    if input.revision != data.settings.revision {
+        return error(StatusCode::CONFLICT, "settingsConflict");
+    }
+    let next = AlertSettings {
+        revision: data.settings.revision.saturating_add(1),
+        enabled: input.enabled,
+        rules: input.rules,
+        telegram: Telegram {
+            enabled: input.telegram.enabled,
+            chat_id: input.telegram.chat_id,
+            token: input
+                .telegram
+                .token
+                .unwrap_or_else(|| data.settings.telegram.token.clone()),
+        },
+        webhook: Webhook {
+            enabled: input.webhook.enabled,
+            format: input.webhook.format,
+            url: input
+                .webhook
+                .url
+                .unwrap_or_else(|| data.settings.webhook.url.clone()),
+        },
+    };
+    if !valid_settings(&next) {
+        return error(StatusCode::BAD_REQUEST, "invalidAlertSettings");
+    }
+    let old = data.settings.clone();
+    let mut updated = data.clone();
+    updated.settings = next;
+    // Preserve alert state for unchanged rules; changed/disabled rules start a new dwell interval.
+    let unchanged: HashSet<_> = updated
+        .settings
+        .rules
+        .iter()
+        .filter(|rule| rule.enabled && old.rules.contains(rule))
+        .map(|rule| rule.id.clone())
+        .collect();
+    if !updated.settings.enabled {
+        updated.active.clear();
+        updated.pending.clear();
+    } else {
+        updated.active.retain(|_, a| unchanged.contains(&a.rule));
+        updated.pending.retain(|key, _| {
+            key.split_once('|')
+                .is_some_and(|(id, _)| unchanged.contains(id))
+        });
+    }
+    if !persist(&state, &updated) {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "operationFailed");
+    }
+    *data = updated;
+    Json(public_settings(&data.settings)).into_response()
+}
+fn public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let [a, b, _, _] = v.octets();
+            !(v.is_private()
+                || v.is_loopback()
+                || v.is_link_local()
+                || v.is_multicast()
+                || v.is_broadcast()
+                || v.is_documentation()
+                || a == 0
+                || a >= 240
+                || (a == 100 && (64..=127).contains(&b))
+                || (a == 192 && b == 0)
+                || (a == 198 && (b == 18 || b == 19)))
+        }
+        IpAddr::V6(v) => v
+            .to_ipv4_mapped()
+            .map(|v: Ipv4Addr| public_ip(v.into()))
+            .unwrap_or_else(|| {
+                let segments = v.segments();
+                (segments[0] & 0xe000) == 0x2000 && !(segments[0] == 0x2001 && segments[1] == 0xdb8)
+            }),
+    }
+}
+fn client_builder() -> reqwest::ClientBuilder {
+    Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+}
+async fn webhook_client(url: &Url) -> Result<Client, &'static str> {
+    let host = url.host_str().ok_or("invalidWebhook")?;
+    let addresses = timeout(
+        Duration::from_secs(5),
+        tokio::net::lookup_host((host, url.port_or_known_default().unwrap_or(443))),
+    )
+    .await
+    .map_err(|_| "deliveryFailed")?
+    .map_err(|_| "deliveryFailed")?
+    .take(16)
+    .collect::<Vec<_>>();
+    if addresses.is_empty() || addresses.iter().any(|a| !public_ip(a.ip())) {
+        return Err("invalidWebhook");
+    }
+    client_builder()
+        .resolve_to_addrs(host, &addresses)
+        .build()
+        .map_err(|_| "deliveryFailed")
+}
+async fn telegram_call(token: &str, method: &str, body: Value) -> Result<Value, &'static str> {
+    if !valid_token(token) {
+        return Err("invalidAlertSettings");
+    }
+    let client = client_builder().build().map_err(|_| "deliveryFailed")?;
+    let url = format!("https://api.telegram.org/bot{token}/{method}");
+    let mut response = client
+        .post(url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| "deliveryFailed")?;
+    if !response.status().is_success() {
+        return Err("deliveryFailed");
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "deliveryFailed")? {
+        if bytes.len() + chunk.len() > 1024 * 1024 {
+            return Err("deliveryFailed");
+        }
+        bytes.extend(chunk);
+    }
+    let data: Value = serde_json::from_slice(&bytes).map_err(|_| "deliveryFailed")?;
+    if data["ok"] != true {
+        return Err("deliveryFailed");
+    }
+    Ok(data)
+}
+async fn telegram_chats(State(state): State<Arc<Alerts>>, headers: HeaderMap) -> Response {
+    if !owner(&state.auth, &headers, true) {
+        return error(StatusCode::FORBIDDEN, "accessDenied");
+    }
+    let Ok(_permit) = state.outbound.try_acquire() else {
+        return error(StatusCode::TOO_MANY_REQUESTS, "busy");
+    };
+    let token = state.data.lock().await.settings.telegram.token.clone();
+    match telegram_call(
+        &token,
+        "getUpdates",
+        json!({"limit":20,"timeout":0,"allowed_updates":["message"]}),
+    )
+    .await
+    {
+        Ok(data) => {
+            let mut chats = BTreeMap::new();
+            for update in data["result"].as_array().into_iter().flatten() {
+                let chat = &update["message"]["chat"];
+                if let Some(id) = chat["id"].as_i64() {
+                    let name = chat["title"]
+                        .as_str()
+                        .or_else(|| chat["first_name"].as_str())
+                        .or_else(|| chat["username"].as_str())
+                        .unwrap_or("Telegram");
+                    chats.insert(id, json!({"id":id.to_string(),"name":name}));
+                }
+            }
+            Json(json!(chats.into_values().collect::<Vec<_>>())).into_response()
+        }
+        Err(code) => error(StatusCode::BAD_GATEWAY, code),
+    }
+}
+async fn deliver(
+    s: &AlertSettings,
+    hostname: &str,
+    text: &str,
+    events: &[Event],
+    test: bool,
+) -> String {
+    let mut results = Vec::new();
+    if s.telegram.enabled {
+        let body =
+            json!({"chat_id":s.telegram.chat_id,"text":text,"disable_web_page_preview":true});
+        let result = telegram_call(&s.telegram.token, "sendMessage", body).await;
+        results.push(if result.is_ok() {
+            "Telegram: OK"
+        } else {
+            "Telegram: failed"
+        });
+    }
+    if s.webhook.enabled {
+        let result=async{
+            if !valid_webhook(&s.webhook.url,s.webhook.format){return Err("invalidWebhook")}
+            let url=Url::parse(&s.webhook.url).map_err(|_|"invalidWebhook")?;
+            let client=webhook_client(&url).await?;
+            let request=client.post(url);
+            let request=match s.webhook.format{
+                WebhookFormat::Json=>request.json(&json!({"source":"home-monitor","hostname":hostname,"test":test,"events":events,"message":text})),
+                WebhookFormat::Discord=>request.json(&json!({"content":text.chars().take(1900).collect::<String>(),"allowed_mentions":{"parse":[]}})),
+                WebhookFormat::Slack=>request.json(&json!({"text":text})),
+                WebhookFormat::Ntfy=>request.body(text.to_owned()).header("Content-Type","text/plain"),
+            };
+            let response=request.send().await.map_err(|_|"deliveryFailed")?;
+            if !response.status().is_success(){return Err("deliveryFailed")}
+            Ok(())
+        }.await;
+        results.push(if result.is_ok() {
+            "Webhook: OK"
+        } else {
+            "Webhook: failed"
+        });
+    }
+    if results.is_empty() {
+        "No notification channels".into()
+    } else {
+        results.join(" · ")
+    }
+}
+async fn test_delivery(State(state): State<Arc<Alerts>>, headers: HeaderMap) -> Response {
+    if !owner(&state.auth, &headers, true) {
+        return error(StatusCode::FORBIDDEN, "accessDenied");
+    }
+    let Ok(_permit) = state.outbound.try_acquire() else {
+        return error(StatusCode::TOO_MANY_REQUESTS, "busy");
+    };
+    let settings = state.data.lock().await.settings.clone();
+    if !settings.telegram.enabled && !settings.webhook.enabled {
+        return error(StatusCode::CONFLICT, "noChannels");
+    }
+    let hostname = read_snapshot(&state).await["hostname"]
+        .as_str()
+        .unwrap_or("Home Monitor")
+        .to_owned();
+    let result = deliver(
+        &settings,
+        &hostname,
+        &format!("Home Monitor — test notification\n{hostname}"),
+        &[],
+        true,
+    )
+    .await;
+    let mut data = state.data.lock().await;
+    data.last_delivery = Some(result.clone());
+    let _ = persist(&state, &data);
+    Json(json!({"result":result})).into_response()
+}
+async fn read_snapshot(state: &Alerts) -> Value {
+    tokio::fs::read(&state.snapshot)
+        .await
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(Value::Null)
+}
+fn evaluate(data: &mut Stored, snapshot: &Value, at: u64) -> Vec<Event> {
+    if !data.settings.enabled {
+        return vec![];
+    }
+    let stale = snapshot["timestamp"].as_u64().is_none_or(|t| {
+        at.saturating_sub(t) > 30.max(snapshot["sampling_seconds"].as_u64().unwrap_or(5) * 3)
+    });
+    let mut metrics: BTreeMap<String, f64> = if stale {
+        BTreeMap::new()
+    } else {
+        snapshot["metrics"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_f64()?)))
+            .collect()
+    };
+    metrics.insert("collector.stale".into(), if stale { 1. } else { 0. });
+    let mut out = Vec::new();
+    let mut observed = HashSet::new();
+    for rule in data.settings.rules.iter().filter(|r| r.enabled) {
+        for (metric, value) in metrics.iter().filter(|(k, _)| rule.matches(k)).take(128) {
+            let key = format!("{}|{}", rule.id, metric);
+            observed.insert(key.clone());
+            if let Some(active) = data.active.get_mut(&key) {
+                active.value = *value;
+                if rule.recovered(*value) {
+                    data.active.remove(&key);
+                    data.pending.remove(&key);
+                    out.push(Event {
+                        timestamp: at,
+                        rule: rule.id.clone(),
+                        metric: metric.clone(),
+                        value: *value,
+                        threshold: rule.threshold,
+                        active: false,
+                    });
+                }
+            } else if rule.triggered(*value) {
+                let since = *data.pending.entry(key.clone()).or_insert(at);
+                if at.saturating_sub(since) >= rule.duration_seconds && data.active.len() < 256 {
+                    data.active.insert(
+                        key.clone(),
+                        Active {
+                            rule: rule.id.clone(),
+                            metric: metric.clone(),
+                            since,
+                            value: *value,
+                        },
+                    );
+                    data.pending.remove(&key);
+                    out.push(Event {
+                        timestamp: at,
+                        rule: rule.id.clone(),
+                        metric: metric.clone(),
+                        value: *value,
+                        threshold: rule.threshold,
+                        active: true,
+                    });
+                }
+            } else {
+                data.pending.remove(&key);
+            }
+        }
+    }
+    data.pending.retain(|key, _| observed.contains(key));
+    for event in &out {
+        data.events.push_front(event.clone());
+    }
+    data.events.truncate(200);
+    out
+}
+async fn monitor(state: Arc<Alerts>) {
+    let mut tick = interval(Duration::from_secs(10));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tick.tick().await;
+        let snapshot = read_snapshot(&state).await;
+        let (events, settings) = {
+            let mut data = state.data.lock().await;
+            let events = evaluate(&mut data, &snapshot, now());
+            if events.is_empty() {
+                continue;
+            }
+            let _ = persist(&state, &data);
+            (events, data.settings.clone())
+        };
+        if !settings.telegram.enabled && !settings.webhook.enabled {
+            continue;
+        }
+        let hostname = snapshot["hostname"].as_str().unwrap_or("Home Monitor");
+        let text = format!(
+            "Home Monitor — {hostname}\n{}",
+            events
+                .iter()
+                .take(15)
+                .map(|event| format!(
+                    "{} {}: {:.2} (limit {:.2})",
+                    if event.active { "ALERT" } else { "RECOVERED" },
+                    event.metric,
+                    event.value,
+                    event.threshold
+                ))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let _permit = state.outbound.acquire().await.ok();
+        let result = deliver(
+            &settings,
+            hostname,
+            &text,
+            &events[..events.len().min(32)],
+            false,
+        )
+        .await;
+        let mut data = state.data.lock().await;
+        data.last_delivery = Some(result);
+        let _ = persist(&state, &data);
+    }
+}
+pub fn router(config: &crate::config::Config, auth: Arc<Auth>, data: &std::path::Path) -> Router {
+    let file = config
+        .web
+        .state_dir
+        .as_ref()
+        .map(|dir| dir.join("alerts.json"));
+    let stored = file
+        .as_ref()
+        .and_then(|path| state_file::load::<Stored>(path))
+        .filter(|stored| valid_settings(&stored.settings))
+        .unwrap_or_default();
+    let enabled = file.is_some();
+    let state = Arc::new(Alerts {
+        auth,
+        file,
+        snapshot: data.join("snapshot.json"),
+        data: Mutex::new(stored),
+        outbound: Semaphore::new(1),
+    });
+    if enabled {
+        tokio::spawn(monitor(state.clone()));
+    }
+    Router::new()
+        .route("/api/alerts", get(get_alerts).put(save_alerts))
+        .route("/api/alerts/telegram/chats", post(telegram_chats))
+        .route("/api/alerts/test", post(test_delivery))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn alert_dwell_hysteresis_and_recovery() {
+        let mut data = Stored::default();
+        data.settings.rules = vec![Rule {
+            id: "temp".into(),
+            metric: "gpu.*.temperature".into(),
+            enabled: true,
+            below: false,
+            threshold: 80.,
+            duration_seconds: 10,
+            hysteresis: 3.,
+        }];
+        let snap =
+            |v| json!({"timestamp":100,"metrics":{"gpu.card0.temperature":v},"sampling_seconds":5});
+        assert!(evaluate(&mut data, &snap(81.), 100).is_empty());
+        assert_eq!(evaluate(&mut data, &snap(82.), 110).len(), 1);
+        assert!(evaluate(&mut data, &snap(78.), 111).is_empty());
+        assert!(!evaluate(&mut data, &snap(76.), 112)[0].active);
+    }
+    #[test]
+    fn webhook_blocks_private_targets() {
+        for value in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "100.73.1.1",
+            "169.254.169.254",
+            "::1",
+            "fc00::1",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(!public_ip(value.parse().unwrap()));
+        }
+        assert!(public_ip("8.8.8.8".parse().unwrap()));
+        assert!(!valid_webhook("http://example.com", WebhookFormat::Json));
+        assert!(!valid_webhook("https://127.0.0.1/", WebhookFormat::Json));
+    }
+}

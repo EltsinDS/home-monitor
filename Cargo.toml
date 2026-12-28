@@ -1,14 +1,17 @@
 [package]
 name = "home-monitor"
-version = "0.4.0"
+version = "0.5.1"
 edition = "2024"
 license = "MIT"
-description = "A lightweight self-hosted Linux monitoring and file-management dashboard"
+description = "A lightweight self-hosted Linux server monitoring and management dashboard"
 
 [dependencies]
 axum = { version = "=0.8.9", features = ["ws"] }
 libc = "0.2"
 include_dir = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json", "stream"] }
+tar = "0.4"
+flate2 = "1"
 portable-pty = "0.9"
 hmac = "0.13"
 sha2 = "0.11"

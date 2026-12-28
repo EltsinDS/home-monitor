@@ -740,6 +740,11 @@ async fn docker() -> Value {
         Vec::new()
     };
     for item in &mut list {
+        item["protected"] = json!(crate::management::protected_container(
+            item["Names"].as_str().unwrap_or(""),
+            item["Image"].as_str().unwrap_or(""),
+            ""
+        ));
         if let Some(row) = stats.iter().find(|v| v["ID"] == item["ID"]) {
             for (key, value) in fields(row, &["CPUPerc", "MemUsage", "MemPerc", "NetIO", "BlockIO"])
                 .as_object()
@@ -750,6 +755,33 @@ async fn docker() -> Value {
         }
     }
     json!(list)
+}
+
+async fn services() -> Value {
+    let Some(value) = command_json(
+        "systemctl",
+        &[
+            "list-units",
+            "--type=service",
+            "--all",
+            "--output=json",
+            "--no-pager",
+        ],
+    )
+    .await
+    else {
+        return Value::Null;
+    };
+    let Some(units) = value.as_array() else {
+        return Value::Null;
+    };
+    json!(
+        units
+            .iter()
+            .take(512)
+            .map(|unit| fields(unit, &["unit", "load", "active", "sub", "description"]))
+            .collect::<Vec<_>>()
+    )
 }
 
 fn property(interface: &Value, key: &str) -> Value {
@@ -894,7 +926,7 @@ pub async fn run(
         } else {
             Vec::new()
         };
-        let (gpu_data, network_data, tail, containers, bluetooth_data, docker_net) = tokio::join!(
+        let (gpu_data, network_data, tail, containers, bluetooth_data, docker_net, service_data) = tokio::join!(
             async {
                 if enabled.gpu {
                     gpus(&mut gpu_metrics).await
@@ -936,6 +968,13 @@ pub async fn run(
                 } else {
                     Value::Null
                 }
+            },
+            async {
+                if enabled.services {
+                    services().await
+                } else {
+                    Value::Null
+                }
             }
         );
         metrics.extend(gpu_metrics);
@@ -945,6 +984,44 @@ pub async fn run(
             metric(&mut metrics,format!("custom.{}",m.id),value);
             json!({"id":m.id,"label":m.label,"unit":m.unit,"value":value,"chart_max":m.chart_max,"state":if value.is_some(){"ok"}else{"unavailable"}})
         }).collect();
+        for disk in &disks {
+            for fs in disk["filesystems"].as_array().into_iter().flatten() {
+                if let Some(mount) = fs["mount"].as_str() {
+                    metric(
+                        &mut metrics,
+                        format!("filesystem.{mount}.usage"),
+                        fs["usage"].as_f64(),
+                    );
+                }
+            }
+        }
+        if let Some(units) = service_data.as_array() {
+            metric(
+                &mut metrics,
+                "services.failed",
+                Some(
+                    units
+                        .iter()
+                        .filter(|unit| unit["active"] == "failed")
+                        .count() as f64,
+                ),
+            );
+            for unit in units {
+                if let Some(name) = unit["unit"].as_str()
+                    && config
+                        .management
+                        .systemd_units
+                        .iter()
+                        .any(|allowed| allowed == name)
+                {
+                    metric(
+                        &mut metrics,
+                        format!("service.{name}.failed"),
+                        Some(if unit["active"] == "failed" { 1.0 } else { 0.0 }),
+                    );
+                }
+            }
+        }
         let states = json!({
           "cpu":status(enabled.cpu,!cpu.is_null()&&current.cpu.is_some(),cpu["temperature"].is_null()),
           "memory":status(enabled.memory,memory["total"].as_u64().is_some_and(|v|v>0),memory["temperature"].is_null()),
@@ -954,9 +1031,9 @@ pub async fn run(
           "network":status(enabled.network,network_data["interfaces"].as_array().is_some_and(|a|!a.is_empty()),false),
           "tailscale":status(enabled.tailscale,!tail.is_null(),tail["state"]!="Running"),
           "docker":status(enabled.docker,!containers.is_null(),containers.as_array().is_some_and(|a|a.iter().any(|d|d["State"]=="running"&&d["MemUsage"].is_null()))),
-          "bluetooth":status(enabled.bluetooth,bluetooth_data["state"]=="ok",false),"motherboard":status(enabled.motherboard,!motherboard_data.is_empty(),false)
+          "bluetooth":status(enabled.bluetooth,bluetooth_data["state"]=="ok",false),"motherboard":status(enabled.motherboard,!motherboard_data.is_empty(),false),"services":status(enabled.services,!service_data.is_null(),false)
         });
-        let snapshot = json!({"timestamp":timestamp,"hostname":read("/proc/sys/kernel/hostname"),"kernel":read("/proc/sys/kernel/osrelease"),"cpu":cpu,"memory":memory,"gpus":gpu_data,"fans":fans,"fan_controls":fan_controls,"motherboard":motherboard_data,"disks":disks,"network":network_data,"tailscale":tail,"containers":containers,"docker_networks":docker_net,"bluetooth":bluetooth_data,"custom_metrics":custom,"collectors":states,"sampling_seconds":config.sampling_seconds,"history_days":config.history_days});
+        let snapshot = json!({"timestamp":timestamp,"hostname":read("/proc/sys/kernel/hostname"),"kernel":read("/proc/sys/kernel/osrelease"),"cpu":cpu,"memory":memory,"gpus":gpu_data,"fans":fans,"fan_controls":fan_controls,"motherboard":motherboard_data,"disks":disks,"network":network_data,"tailscale":tail,"containers":containers,"docker_networks":docker_net,"services":service_data,"bluetooth":bluetooth_data,"custom_metrics":custom,"metrics":metrics,"collectors":states,"sampling_seconds":config.sampling_seconds,"history_days":config.history_days});
         if let Err(e) = history::write_snapshot(&dir, &snapshot, &Sample { timestamp, metrics }) {
             eprintln!("write metrics: {e}");
         }

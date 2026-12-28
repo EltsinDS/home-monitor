@@ -66,6 +66,10 @@
         "motherboard": {
           "type": "boolean",
           "default": true
+        },
+        "services": {
+          "type": "boolean",
+          "default": true
         }
       }
     },
@@ -302,6 +306,59 @@
             "null"
           ],
           "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "docker": {
+          "type": "boolean",
+          "default": false
+        },
+        "systemd_units": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_@.:-]+\\.service$"
+          }
+        }
+      }
+    },
+    "backups": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "directory": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/"
+        },
+        "roots": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "max_archive_bytes": {
+          "type": "integer",
+          "minimum": 1048576,
+          "default": 1073741824
+        },
+        "max_total_bytes": {
+          "type": "integer",
+          "minimum": 1048576,
+          "maximum": 1099511627776,
+          "default": 5368709120
+        },
+        "exclude_names": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
         }
       }
     }

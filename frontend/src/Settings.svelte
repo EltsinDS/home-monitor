@@ -1,17 +1,20 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
-  import { get } from "./api";
-  import type { Preferences, Section, FileRoot, T } from "./types";
+  import { onMount, onDestroy, untrack } from "svelte";
+  import { get, send, url } from "./api";
+  import type { Preferences, Section, FileRoot, T, Management } from "./types";
+  import Integrations from "./Integrations.svelte";
   let {
     preferences,
     t,
     save,
     management,
+    loginLinks,
   }: {
     preferences: Preferences;
     t: T;
     save: (p: Preferences) => Promise<Preferences>;
-    management: { terminal: boolean; bluetooth: boolean; wifi: boolean };
+    management: Management;
+    loginLinks: boolean;
   } = $props();
   let draft = $state<Preferences>(
     untrack(() => JSON.parse(JSON.stringify(preferences))),
@@ -19,14 +22,40 @@
   let roots = $state<FileRoot[]>([]),
     message = $state(""),
     busy = $state(false);
+  let link = $state(""), linkMessage = $state(""), linkBusy = $state(false);
+  let linkTimer: ReturnType<typeof setTimeout>;
+  let alive = true;
+  onDestroy(() => { alive = false; clearTimeout(linkTimer); });
+  async function createLink() {
+    linkBusy = true;
+    linkMessage = "";
+    try {
+      const result = await send<{code: string; expires_in: number}>("api/auth/link", {});
+      if (!alive) return;
+      const target = url("./");
+      target.hash = "login=" + result.code;
+      link = target.toString();
+      clearTimeout(linkTimer);
+      linkTimer = setTimeout(() => { link = ""; linkMessage = ""; }, result.expires_in * 1000);
+      await copyLink();
+    } catch { linkMessage = t("operationFailed"); }
+    finally { linkBusy = false; }
+  }
+  async function copyLink() {
+    try { await navigator.clipboard.writeText(link); linkMessage = t("loginLinkCopied"); }
+    catch { linkMessage = t("loginLinkManual"); }
+  }
   const all: Section[] = [
     "overview",
     "hardware",
     "network",
     "devices",
     "containers",
+    "services",
     "files",
     "terminal",
+    "alerts",
+    "backups",
     "settings",
   ];
   let ordered = $derived([
@@ -44,6 +73,7 @@
     "network",
     "devices",
     "containers",
+    "services",
   ];
   function mayHide(section: Section) {
     return (
@@ -135,12 +165,27 @@
     >
     <h3>{t("management")}</h3>
     {#each Object.entries(management) as [key, value]}<div class="simple-row">
-        <span>{t(key)}</span><span class="badge {value ? 'good' : ''}"
-          >{t(value ? "available" : "disabled")}</span
+        <span>{t(key)}</span><span
+          class="badge {(Array.isArray(value) ? value.length : value)
+            ? 'good'
+            : ''}"
+          >{Array.isArray(value)
+            ? `${value.length} ${t("services")}`
+            : t(value ? "available" : "disabled")}</span
         >
       </div>{/each}
   </div>
 </div>
+{#if loginLinks && window.isSecureContext}
+  <div class="card">
+    <h3>{t("loginLink")}</h3>
+    <p class="muted">{t("loginLinkHelp")}</p>
+    <button class="primary-button" disabled={linkBusy || !!link} onclick={createLink}>{t("createLoginLink")}</button>
+    {#if link}<label>{t("loginLink")}<input readonly value={link} /></label><button class="quiet-button" onclick={copyLink}>{t("copyLoginLink")}</button>{/if}
+    {#if linkMessage}<p class="muted">{linkMessage}</p>{/if}
+  </div>
+{/if}
+{#if management.alerts}<Integrations {t} />{/if}
 <h2 class="subheading">{t("aliases")}</h2>
 <div class="card">
   {#each Object.entries(draft.aliases) as [id, label]}<div class="simple-row">

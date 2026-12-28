@@ -29,6 +29,9 @@ jobs:
       - run: npm ci --prefix frontend --ignore-scripts && npm run check --prefix frontend && npm run build --prefix frontend
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup target add --toolchain 1.100.1 ${{ matrix.target }}
       - run: cargo +1.100.1 build --release --locked --target ${{ matrix.target }}
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
       - name: Verify static binary and missing optional collectors
         env:
           ASSET: home-monitor-linux-${{ matrix.arch }}
