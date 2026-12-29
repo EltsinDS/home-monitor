@@ -60,7 +60,14 @@ impl Stored {
     // Only retry readings observed on this tick. Group by attempt so each alert
     // keeps its own retry budget even when several metrics share a message.
     pub(super) fn take_due(&mut self, at: u64, observed: &HashSet<String>) -> (Vec<Event>, usize) {
-        let due = |key: &String, r: &Retry| r.due <= at && observed.contains(key);
+        let due = |key: &String, r: &Retry| {
+            r.due <= at
+                && observed.contains(key)
+                && self
+                    .active
+                    .get(key)
+                    .is_some_and(|a| a.recovering_since.is_none())
+        };
         let Some(attempt) = self
             .retries
             .iter()

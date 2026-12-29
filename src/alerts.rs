@@ -229,6 +229,9 @@ struct Event {
 }
 #[derive(Clone, Deserialize, Serialize)]
 struct Active {
+    // Recovery needs fresh evidence after a restart or a missing measurement.
+    #[serde(skip)]
+    recovering_since: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     units: Vec<String>,
     rule: String,
@@ -559,7 +562,9 @@ async fn deliver(
     let mut results = Vec::new();
     let ru = std::env::var("HOME_MONITOR_TELEGRAM_LANGUAGE").as_deref() == Ok("ru");
     if s.telegram.enabled {
-        let notification = messages::render(hostname, events, ru, messages::include_names(), 4000);
+        let names = messages::include_names();
+        let view = messages::Presentation::telegram(ru, names);
+        let notification = messages::card(hostname, events, ru, names, 4000, &view);
         let body = telegram_message(&s.telegram, &notification);
         let result = telegram_call(&s.telegram.token, "sendMessage", body).await;
         if let Err(TelegramFailure::Retry(delay)) = &result {
@@ -661,20 +666,40 @@ fn evaluate(data: &mut Stored, snapshot: &Value, at: u64) -> (Vec<Event>, HashSe
             observed.insert(key.clone());
             if let Some(active) = data.active.get_mut(&key) {
                 active.value = *value;
-                if rule.recovered(*value) {
-                    let units = active.units.clone();
-                    data.active.remove(&key);
-                    data.pending.remove(&key);
-                    out.push(Event {
-                        timestamp: at,
-                        rule: rule.id.clone(),
-                        metric: metric.clone(),
-                        value: *value,
-                        threshold: rule.threshold,
-                        active: false,
-                        units,
-                    });
+                if !rule.recovered(*value) {
+                    active.recovering_since = None;
+                    continue;
                 }
+                // A failed oneshot leaves the failed state during every retry, even
+                // if the new run will fail. Use sample time, not repeated polls.
+                if metric == "services.failed" && !rule.below {
+                    let sampled = snapshot["timestamp"].as_u64().unwrap_or(at).min(at);
+                    if snapshot["services"].as_array().is_some_and(|units| {
+                        units.iter().any(|unit| {
+                            unit["active"] == "activating"
+                                && active.units.iter().any(|name| unit["unit"] == *name)
+                        })
+                    }) {
+                        active.recovering_since = Some(sampled);
+                        continue;
+                    }
+                    let since = active.recovering_since.get_or_insert(sampled);
+                    if sampled.saturating_sub(*since) < 30 {
+                        continue;
+                    }
+                }
+                let units = active.units.clone();
+                data.active.remove(&key);
+                data.pending.remove(&key);
+                out.push(Event {
+                    timestamp: at,
+                    rule: rule.id.clone(),
+                    metric: metric.clone(),
+                    value: *value,
+                    threshold: rule.threshold,
+                    active: false,
+                    units,
+                });
             } else if rule.triggered(*value) {
                 let since = *data.pending.entry(key.clone()).or_insert(at);
                 if at.saturating_sub(since) >= rule.duration_seconds && data.active.len() < 256 {
@@ -686,6 +711,7 @@ fn evaluate(data: &mut Stored, snapshot: &Value, at: u64) -> (Vec<Event>, HashSe
                     data.active.insert(
                         key.clone(),
                         Active {
+                            recovering_since: None,
                             units: units.clone(),
                             rule: rule.id.clone(),
                             metric: metric.clone(),
@@ -707,6 +733,11 @@ fn evaluate(data: &mut Stored, snapshot: &Value, at: u64) -> (Vec<Event>, HashSe
             } else {
                 data.pending.remove(&key);
             }
+        }
+    }
+    for (key, active) in &mut data.active {
+        if !observed.contains(key) {
+            active.recovering_since = None;
         }
     }
     data.pending.retain(|key, _| observed.contains(key));
@@ -874,10 +905,51 @@ mod tests {
         data.active.values_mut().next().unwrap().units = vec!["demo.service".into()];
         let mut reloaded: Stored = serde_json::from_value(json!(data)).unwrap();
         assert!(evaluate(&mut reloaded, &sample(1), 110).0.is_empty());
-        let e = &evaluate(&mut reloaded, &sample(0), 120).0[0];
+        assert!(evaluate(&mut reloaded, &sample(0), 120).0.is_empty());
+        let starting = json!({"timestamp":130,"metrics":{"services.failed":0},
+            "services":[{"unit":"demo.service","active":"activating"}]});
+        assert!(evaluate(&mut reloaded, &starting, 130).0.is_empty());
+        let next = json!({"timestamp":160,"metrics":{"services.failed":0}});
+        let e = &evaluate(&mut reloaded, &next, 160).0[0];
         assert!(!e.active);
         assert_eq!(e.units, ["demo.service"]);
     }
+    #[test]
+    fn transient_service_retry_does_not_clear_or_resend_an_alert() {
+        let mut data = Stored::default();
+        data.settings.telegram.enabled = true;
+        data.settings
+            .rules
+            .retain(|rule| rule.metric == "services.failed");
+        data.settings.rules[0].duration_seconds = 0;
+        let sample = |timestamp, n| json!({"timestamp":timestamp,"metrics":{"services.failed":n}});
+        let (events, _) = evaluate(&mut data, &sample(100, 1), 100);
+        assert!(events[0].active);
+        data.schedule(&events, 0, 100, 0);
+        let (events, seen) = evaluate(&mut data, &sample(110, 0), 110);
+        assert!(events.is_empty());
+        assert!(data.take_due(110, &seen).0.is_empty());
+        for (at, n) in [(120, 0), (125, 1), (140, 0)] {
+            assert!(evaluate(&mut data, &sample(at, n), at).0.is_empty());
+        }
+        // A repeated snapshot, a missing metric and stale data cannot confirm recovery.
+        assert!(evaluate(&mut data, &sample(140, 0), 170).0.is_empty());
+        assert!(
+            evaluate(&mut data, &json!({"timestamp":171}), 171)
+                .0
+                .is_empty()
+        );
+        assert!(evaluate(&mut data, &sample(180, 0), 180).0.is_empty());
+        assert!(evaluate(&mut data, &sample(180, 0), 220).0.is_empty());
+        for at in [230, 240, 250] {
+            assert!(evaluate(&mut data, &sample(at, 0), at).0.is_empty());
+        }
+        let (events, _) = evaluate(&mut data, &sample(260, 0), 260);
+        assert_eq!(events.len(), 1);
+        assert!(!events[0].active);
+        assert_eq!(data.events.len(), 2);
+    }
+
     #[test]
     fn json_alert_contract() {
         let event = Event {

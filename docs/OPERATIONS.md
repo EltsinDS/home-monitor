@@ -16,9 +16,15 @@ Open Settings → Integrations. For Telegram, create a dedicated bot using BotFa
 
 ### Telegram message details
 
-Set `HOME_MONITOR_TELEGRAM_LANGUAGE=ru` on the web process for Russian notifications. English is the default. Telegram uses separate alert and recovery indicators, metric labels and units. Human-readable cards in Telegram, Slack, Discord and ntfy share a source and host header, status icon, metric, value, threshold where applicable, and UTC observation time. Tests carry a bell icon. Slack, Discord and ntfy use English and omit unit names. The JSON webhook keeps its v1 contract and original message. A shortened card reports the number of omitted events from the batch.
+Set `HOME_MONITOR_TELEGRAM_LANGUAGE=ru` on the web process for Russian notifications. English is the default. Telegram uses separate alert and recovery indicators, metric labels and units. Human-readable cards in Telegram, Slack, Discord and ntfy share a source and host header, status icon, metric, value, threshold where applicable, and observation time in UTC by default. Tests carry a bell icon. Slack, Discord and ntfy use English and omit unit names. The JSON webhook keeps its v1 contract and original message. A shortened card reports the number of omitted events from the batch.
 
 For trusted chats only, set `HOME_MONITOR_TELEGRAM_UNITS=true` to include up to three validated systemd service names when the failed service count triggers an alert. Names can reveal workload identifiers. The initial names stay in private active state across restarts and appear on retries and recovery as historical context. Logs, command lines and descriptions are omitted. An existing incident without names still reports the count. Recovery tracks the configured aggregate threshold. With the default rule, a change from two failures to one does not clear the alert.
+
+For Telegram cards, set `HOME_MONITOR_TELEGRAM_TIME=MSK` for Moscow time or use a signed fixed offset such as `+05:30`. The web process applies the offset to alerts, recoveries, retries and tests. Invalid values fall back to UTC. Fixed offsets do not track daylight saving. Other channels and API timestamps stay unchanged.
+
+With Telegram unit names enabled, `HOME_MONITOR_TELEGRAM_UNIT_LABELS` can explain the purpose of each service. Use semicolon-separated pairs such as `poll.service=Check pull requests;copy.service=Copy archives`. These are operator-provided labels, never inferred causes. Use only text safe for the destination chat. Apply changes by recreating the web container.
+
+An upper threshold on `services.failed` requires 30 seconds of recovery across fresh samples. This filters short transitions when a failed oneshot service retries. A known affected unit still activating postpones recovery. A missing metric, stale snapshot, renewed failure or web restart resets the confirmation window. Other metrics keep their existing recovery behavior.
 
 ### Missed Telegram alerts
 
