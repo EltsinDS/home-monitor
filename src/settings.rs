@@ -97,7 +97,29 @@ async fn get_settings(State(state): State<Arc<Settings>>, headers: HeaderMap) ->
         return error(StatusCode::UNAUTHORIZED, "Access key required");
     }
     let prefs = state.prefs.lock().await.clone();
-    Json(serde_json::json!({"preferences":prefs,"editable":state.path.is_some()&&state.auth.identity(&headers).is_some_and(|i|i.role==Role::Owner),"management":{"terminal":state.config.management.terminal_socket.is_some(),"bluetooth":state.config.management.control_socket.is_some()&&state.config.management.bluetooth,"wifi":state.config.management.control_socket.is_some()&&state.config.management.wifi_interface.is_some(),"docker":state.config.management.control_socket.is_some()&&state.config.management.docker,"systemd":if state.config.management.control_socket.is_some(){state.config.management.systemd_units.clone()}else{vec![]},"alerts":state.config.web.state_dir.is_some(),"backups":state.config.web.state_dir.is_some()&&state.config.backups.directory.is_some()},"base_path":state.config.web.base_path})).into_response()
+    let owner = state
+        .auth
+        .identity(&headers)
+        .is_some_and(|i| i.role == Role::Owner);
+    let config = &state.config;
+    let manage = &config.management;
+    let control = manage.control_socket.is_some();
+    Json(serde_json::json!({
+        "preferences":prefs,
+        "editable":state.path.is_some() && owner,
+        "management":{
+            "terminal": manage.terminal_socket.is_some(),
+            "bluetooth":control && manage.bluetooth,
+            "wifi":control && manage.wifi_interface.is_some(),
+            "docker":control && manage.docker,
+            "reboot":owner && crate::management::reboot::enabled(config),
+            "systemd":if control {manage.systemd_units.clone()} else {vec![]},
+            "alerts":config.web.state_dir.is_some(),
+            "backups":config.web.state_dir.is_some() && config.backups.directory.is_some()
+        },
+        "base_path":config.web.base_path
+    }))
+    .into_response()
 }
 async fn save(
     State(state): State<Arc<Settings>>,

@@ -41,6 +41,7 @@ export interface Management {
   wifi: boolean;
   docker: boolean;
   systemd: string[];
+  reboot?: boolean;
   alerts: boolean;
   backups: boolean;
 }

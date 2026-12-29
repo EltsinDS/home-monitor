@@ -56,6 +56,8 @@ History is `{start, end, step, series}`. Each series maps a stable metric ID to 
 
 ## Host management
 
+An owner can check `management.reboot` in settings. When explicitly enabled, POST `/api/manage` with `{"action":"reboot_status"}`, `{"action":"reboot","key":"<current owner key>"}` or `{"action":"reboot_cancel"}`. Use HTTPS, the normal authenticated session and the request header required for cookie actions. The key is required again for scheduling and checked by both web and control. Never include it in a URL. No custom command, delay or target is accepted. A successful response contains `data.status` (idle, waiting, submitted or failed) and `data.seconds` remaining. HTTP 403 covers disabled web access, insufficient rights or an invalid confirmation key. HTTP 409 can indicate a busy broker, duplicate schedule or expired cancellation. If a response is lost, check status before taking another action. Never retry a reboot automatically.
+
 The optional `POST /api/manage` accepts typed JSON actions. All require an owner key or owner cookie with the request header. Examples:
 
 ```json

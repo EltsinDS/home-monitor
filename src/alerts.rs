@@ -557,20 +557,9 @@ async fn deliver(
 ) -> (String, Option<u64>) {
     let mut retry_delay = None;
     let mut results = Vec::new();
+    let ru = std::env::var("HOME_MONITOR_TELEGRAM_LANGUAGE").as_deref() == Ok("ru");
     if s.telegram.enabled {
-        let ru = std::env::var("HOME_MONITOR_TELEGRAM_LANGUAGE").as_deref() == Ok("ru");
-        let notification = if test {
-            format!(
-                "🔔 Home Monitor — {hostname}\n{}",
-                if ru {
-                    "Тестовое уведомление"
-                } else {
-                    "Test notification"
-                }
-            )
-        } else {
-            messages::render(hostname, events, ru, messages::include_names())
-        };
+        let notification = messages::render(hostname, events, ru, messages::include_names(), 4000);
         let body = telegram_message(&s.telegram, &notification);
         let result = telegram_call(&s.telegram.token, "sendMessage", body).await;
         if let Err(TelegramFailure::Retry(delay)) = &result {
@@ -590,9 +579,9 @@ async fn deliver(
             let request=client.post(url);
             let request=match s.webhook.format{
                 WebhookFormat::Json=>request.json(&alert_payload(hostname, text, events, test)),
-                WebhookFormat::Discord=>request.json(&json!({"content":text.chars().take(1900).collect::<String>(),"allowed_mentions":{"parse":[]}})),
-                WebhookFormat::Slack=>request.json(&json!({"text":text})),
-                WebhookFormat::Ntfy=>request.body(text.to_owned()).header("Content-Type","text/plain"),
+                WebhookFormat::Discord=>request.json(&json!({"content":messages::render(hostname,events,false,false,1900),"allowed_mentions":{"parse":[]}})),
+                WebhookFormat::Slack=>request.json(&json!({"text":messages::render(hostname,events,false,false,4000)})),
+                WebhookFormat::Ntfy=>request.body(messages::render(hostname,events,false,false,1000)).header("Content-Type","text/plain"),
             };
             let response=request.send().await.map_err(|_|"deliveryFailed")?;
             if !response.status().is_success(){return Err("deliveryFailed")}

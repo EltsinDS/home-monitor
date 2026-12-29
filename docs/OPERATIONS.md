@@ -16,7 +16,7 @@ Open Settings → Integrations. For Telegram, create a dedicated bot using BotFa
 
 ### Telegram message details
 
-Set `HOME_MONITOR_TELEGRAM_LANGUAGE=ru` on the web process for Russian notifications. English is the default. Telegram uses separate alert and recovery indicators, metric labels and units. Webhook payloads keep their existing format.
+Set `HOME_MONITOR_TELEGRAM_LANGUAGE=ru` on the web process for Russian notifications. English is the default. Telegram uses separate alert and recovery indicators, metric labels and units. Human-readable cards in Telegram, Slack, Discord and ntfy share a source and host header, status icon, metric, value, threshold where applicable, and UTC observation time. Tests carry a bell icon. Slack, Discord and ntfy use English and omit unit names. The JSON webhook keeps its v1 contract and original message. A shortened card reports the number of omitted events from the batch.
 
 For trusted chats only, set `HOME_MONITOR_TELEGRAM_UNITS=true` to include up to three validated systemd service names when the failed service count triggers an alert. Names can reveal workload identifiers. The initial names stay in private active state across restarts and appear on retries and recovery as historical context. Logs, command lines and descriptions are omitted. An existing incident without names still reports the count. Recovery tracks the configured aggregate threshold. With the default rule, a change from two failures to one does not clear the alert.
 
@@ -41,3 +41,13 @@ The host agent maintains bounded local history according to the configured colle
 - If an optional management action is unavailable, verify the corresponding broker, socket permissions and administrator allowlist.
 
 Use the [API reference](API.md) for automated checks and [Security](../SECURITY.md) for deployment boundaries.
+
+## Optional host reboot
+
+The control broker and web process must both have `HOME_MONITOR_REBOOT=true`. Leave it unset to disable this feature. Require a private HTTPS endpoint, `access.required=true`, `access.secure_cookie=true`, a root-controlled socket directory and an owner key. Set the variable on the control service via a systemd override under `[Service]` and on web via its service environment or Compose .env. Reload systemd, restart control and recreate web after verifying both versions. The collector and terminal need no additional rights. Rotate keys in web and control together. Never log request bodies.
+
+Open **Services → Reboot server** in a secure browser context. Verify the hostname and save work. Confirm with the same owner key used to sign in. The broker starts a 60-second countdown. Any authenticated owner can return to Services and cancel it before expiry. Closing the page does not cancel it. A control restart discards pending intent. Loss of connectivity can prevent cancellation. A submitted request cannot be recalled here. The broker asks systemd for a normal reboot once, without force or retries. Inspect the control journal and host uptime after reconnecting. This feature offers no shutdown or remote power-on.
+
+For automatic startup, verify that the host's systemd units are enabled. Docker users should also verify Docker startup and the web container restart policy. Compose defaults to `unless-stopped`. A manually stopped container may need to be started explicitly.
+
+Cloud replication is separate from Home Monitor's local archive feature. Keep provider credentials outside the web container and the selected file roots. Verify each remote object and rehearse a restore independently of local retention.

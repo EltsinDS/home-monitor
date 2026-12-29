@@ -28,3 +28,7 @@ The collector writes snapshots and history to the data directory. The web server
 - Update the API and configuration schema when changing their contracts. See [AGENTS.md](../AGENTS.md) for build and CI commands.
 
 The project currently manages one host per installation. Hosting providers can consume its read API and Prometheus metrics over a private authenticated connection. See [Hosting integration](HOSTING.md) for the future multi-node model.
+
+### Reboot boundary
+
+The feature requires independent opt-in by web and control. The web process verifies the owner session and re-entered key before forwarding a typed request over the local protected socket. Control independently checks the owner key. Protect the socket path and restrict its group to trusted principals. Both processes handle the plaintext key transiently. A single monotonic deadline lives only in control. Cancellation and expiry contend for the same lock. The broker can submit one fixed systemd reboot request, with no user-specified arguments. It records transitions without credentials. A process restart loses the countdown by design.

@@ -243,6 +243,15 @@ impl Auth {
             );
         }
     }
+    pub(crate) fn confirm_owner(&self, key: &str, session: Option<Identity>) -> bool {
+        self.admit_attempt()
+            && self.key(key).is_some_and(|s| {
+                s.role == Role::Owner
+                    && session.is_none_or(|id| {
+                        id.role == Role::Owner && self.secrets[id.secret_index].id == s.id
+                    })
+            })
+    }
     fn admit_attempt(&self) -> bool {
         let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
         let at = Instant::now();
@@ -450,6 +459,10 @@ mod tests {
             secret_index: 1,
         };
         assert_eq!(auth.issue_link(guest), Err(StatusCode::FORBIDDEN));
+        assert!(auth.confirm_owner(&"a".repeat(64), Some(owner)));
+        assert!(!auth.confirm_owner(&"b".repeat(64), Some(owner)));
+        assert!(!auth.confirm_owner(&"a".repeat(64), Some(guest)));
+        assert!(!auth.confirm_owner(&"b".repeat(64), None));
         let code = auth.issue_link(owner).unwrap();
         assert_eq!(auth.redeem_link(&code).unwrap().id, "owner");
         assert!(auth.redeem_link(&code).is_none());
