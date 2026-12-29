@@ -43,3 +43,23 @@ export const uptime = (n: number | null | undefined) =>
   n == null
     ? dash
     : `${Math.floor(n / 86400)}d ${Math.floor(n / 3600) % 24}h ${Math.floor(n / 60) % 60}m`;
+
+// Keep decimal percentages distinct from thousands in comma-decimal locales.
+export function chartFormatter(locale: string) {
+  const ordinary = new Intl.NumberFormat(locale, {
+    maximumSignificantDigits: 4,
+  });
+  const percent = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+  return (value: number | null, unit: string) => {
+    if (value == null || !Number.isFinite(value)) return dash;
+    if (unit === "%") {
+      if (value !== 0 && Math.abs(value) < 0.01) {
+        return value > 0
+          ? `<${percent.format(0.01)} %`
+          : `>${percent.format(-0.01)} %`;
+      }
+      return `${percent.format(value)} %`;
+    }
+    return ordinary.format(value) + (unit ? " " + unit : "");
+  };
+}

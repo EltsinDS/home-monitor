@@ -25,7 +25,11 @@
     sans-serif;
   font-variant-numeric: tabular-nums;
 }
-html[data-theme="light"] {
+html:is(
+  [data-theme="light"],
+  [data-theme="contrastLight"],
+  [data-theme="safeLight"]
+) {
   color-scheme: light;
   --bg: #f3f6fa;
   --panel: #ffffff;
@@ -54,9 +58,65 @@ html[data-theme="contrast"] {
   --green: #52ffc0;
   --blue: #91dfff;
   --amber: #ffe165;
-  --red: #ff9aab;
+  --red: #ffafbd;
   --border: #718295;
   --selected: #384b61;
+}
+html[data-theme="contrastLight"] {
+  --bg: #ffffff;
+  --panel: #ffffff;
+  --rail: #ffffff;
+  --text: #000000;
+  --muted: #202630;
+  --green: #004934;
+  --blue: #002d91;
+  --amber: #703400;
+  --red: #8d0018;
+  --border: #343c46;
+  --selected: #c8d8ec;
+}
+html[data-theme="safeDark"] {
+  --border: #647d94;
+  --green: #6ac8ff;
+  --blue: #c9b8ff;
+  --amber: #ffc15b;
+  --red: #ffa7c4;
+  --success-bg: #103653;
+  --success-border: #437eac;
+  --danger-bg: #4a2336;
+  --warning-bg: #402d11;
+}
+html[data-theme="safeLight"] {
+  --border: #687e94;
+  --green: #005f99;
+  --blue: #5a369e;
+  --amber: #914400;
+  --red: #951044;
+  --success-bg: #dfedff;
+  --success-border: #6899c1;
+  --danger-bg: #ffe2ed;
+}
+html[data-theme^="safe"] {
+  --series-0: var(--green);
+  --series-1: var(--amber);
+}
+html[data-theme^="safe"] .primary-button {
+  background: #00558a;
+  border-color: var(--green);
+}
+html[data-theme^="safe"] .primary-button:hover {
+  background: #003f70;
+}
+html[data-theme^="contrast"]
+  :is(.primary-button, .ranges button.selected, nav button.active) {
+  color: var(--panel);
+  background: var(--text);
+  border-color: var(--text);
+  font-weight: 700;
+}
+html[data-theme^="contrast"]
+  :is(.primary-button, .ranges button, nav button):hover {
+  text-decoration: underline;
 }
 * {
   box-sizing: border-box;
@@ -745,10 +805,6 @@ dialog pre {
     margin-left: -10px;
   }
 }
-.language-select {
-  max-width: 130px;
-  cursor: pointer;
-}
 .access-wall {
   max-width: 1440px;
   margin: 6vh auto;
@@ -808,9 +864,6 @@ dialog pre {
   }
   .access-wall {
     margin: 2vh auto;
-  }
-  .language-select {
-    max-width: 110px;
   }
 }
 
@@ -1491,25 +1544,50 @@ dialog p {
   }
 }
 
-/* A stable language control in the toolbar at every zoom level. */
-.language-select {
-  appearance: none;
-  width: clamp(112px, 12vw, 155px);
-  min-width: 112px;
-  max-width: 155px;
-  height: 36px;
-  line-height: 1.2;
-  padding: 7px 28px 7px 10px;
-  text-overflow: ellipsis;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23a0aebb' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 9px center;
-  background-size: 14px;
-  outline-offset: 2px;
+/* Keep the native menu while aligning both arrows and their hit areas. */
+.picker {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 0 auto;
 }
-@media (max-width: 600px) {
-  .language-select {
-    width: 112px;
+.picker select {
+  appearance: none;
+  cursor: pointer;
+  height: 36px;
+  min-width: 8.5rem;
+  max-width: 100%;
+  padding: 0 34px 0 12px;
+  line-height: 1.25;
+}
+.picker::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  top: 50%;
+  right: 14px;
+  width: 7px;
+  height: 7px;
+  border: solid var(--text);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-70%) rotate(45deg);
+}
+.login-layout .picker {
+  width: min(100%, 20rem);
+}
+.login-layout .picker select {
+  width: 100%;
+}
+@media (max-width: 380px) {
+  .header-tools {
+    width: 100%;
+  }
+  .header-tools .picker {
+    flex-grow: 1;
+  }
+  .header-tools select {
+    width: 100%;
   }
 }
 .form-label {
@@ -1559,21 +1637,11 @@ dialog p {
   overflow-y: auto;
 }
 @media (max-width: 600px) {
-  .language-select {
-    width: 128px;
-    min-width: 128px;
-  }
   .sidebar nav {
     overflow-y: hidden;
   }
 }
 
-.theme-select {
-  height: 36px;
-  max-width: 100%;
-  min-width: 0;
-  padding: 6px 8px;
-}
 .number-label,
 .subtitle,
 .header-title,

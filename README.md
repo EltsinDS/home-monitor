@@ -166,7 +166,7 @@ History is local JSON Lines on the configured disk, capped at 64 MiB per calenda
 
 Charts show a line for the average or peak and a shaded band between the minimum and maximum. Open **Range statistics** to see the sample-weighted average, minimum, maximum and time of the first peak. Select a peak time or drag across a chart to fetch a finer interval. **Reset zoom** returns to the live range. The expand button opens a full-window view. Close it with Escape or **Close**.
 
-The theme selector next to the language control offers Dark (default), Light, High contrast and System. The browser remembers this setting independently for each device. System follows changes in the operating system’s appearance.
+The theme selector next to the language control offers Dark (default), Light, System and dark or light versions of High contrast and Colorblind. Both accessibility modes use solid and dashed lines with matching legend samples for two-series charts. The Colorblind palettes pair blue with orange. Percentages in chart readings and range statistics use up to two decimal places. This affects display only. The browser remembers this setting independently for each device. System follows changes in the operating system’s appearance.
 
 ## Development and automation
 

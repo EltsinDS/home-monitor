@@ -291,6 +291,21 @@
   });
 </script>
 
+{#snippet appearanceControls()}
+  <span class="picker"><ThemeSelect {t} /></span>
+  <span class="picker">
+    <select
+      class="language-select"
+      bind:value={locale}
+      aria-label={t("language")}
+    >
+      {#each Object.entries(languages) as [code, label]}
+        <option value={code}>{label}</option>
+      {/each}
+    </select>
+  </span>
+{/snippet}
+
 {#if !authenticated || signInRequested}<div class="login-layout">
     <div class="login-brand">
       <span class="brand-icon">H</span>
@@ -323,12 +338,7 @@
         >
       {/if}{#if message}<p class="notice">{message}</p>{/if}
     </form>
-    <ThemeSelect {t} />
-    <select class="language-select" bind:value={locale} aria-label="Language"
-      >{#each Object.entries(languages) as [code, label]}<option value={code}
-          >{label}</option
-        >{/each}</select
-    >
+    {@render appearanceControls()}
   </div>
 {:else}
   <div class="app-shell">
@@ -366,14 +376,7 @@
         <div class="header-tools">
           <span class="badge"
             >{session?.role ? t(session.role) : t("viewer")}</span
-          ><ThemeSelect {t} /><select
-            class="language-select"
-            bind:value={locale}
-            aria-label="Language"
-            >{#each Object.entries(languages) as [code, label]}<option
-                value={code}>{label}</option
-              >{/each}</select
-          >{#if session?.authenticated}<button
+          >{@render appearanceControls()}{#if session?.authenticated}<button
               class="quiet-button"
               onclick={logout}>{t("signOut")}</button
             >{:else if session?.keys_configured}
