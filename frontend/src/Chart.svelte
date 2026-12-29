@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import uPlot from "uplot";
+  import { tick } from "svelte";
+  import { get } from "./api";
+  import { chartData } from "./chartData";
+  import ChartPlot from "./ChartPlot.svelte";
   import type { History, Series, T } from "./types";
   let {
     history,
@@ -8,129 +10,372 @@
     max = null,
     unit = "",
     t,
-    height = 126,
+    locale,
+    title,
   }: {
     history: History | null;
     series: Series[];
     max?: number | null;
     unit?: string;
     t: T;
-    height?: number;
+    locale: string;
+    title: string;
   } = $props();
-  let holder: HTMLDivElement;
-  let plot: uPlot | null = null;
-  let width = $state(0);
-  let lastConfig = "";
-  let available = $derived(series.some((s) => history?.series[s.key]?.length));
-  onMount(() => {
-    const observer = new ResizeObserver(([entry]) => {
-      width = Math.floor(entry.contentRect.width);
-    });
-    observer.observe(holder);
-    return () => {
-      observer.disconnect();
-      plot?.destroy();
-    };
-  });
-  function render() {
-    if (!holder || width < 80 || !history || !available) {
-      plot?.destroy();
-      plot = null;
-      lastConfig = "";
-      return;
-    }
-    const times = [
-      ...new Set(
-        series.flatMap((s) =>
-          (history?.series[s.key] || []).map(([time]) => time),
-        ),
-      ),
-    ].sort((a, b) => a - b);
-    const aligned: uPlot.AlignedData = [
-      times,
-      ...series.map((s) => {
-        const values = new Map(history!.series[s.key] || []);
-        return times.map((time) => {
-          const v = values.get(time);
-          return v === undefined ? null : v * (s.scale ?? 1);
-        });
-      }),
-    ];
-    const config = JSON.stringify([series, max, unit]);
-    if (!plot || lastConfig !== config) {
-      plot?.destroy();
-      const opts: uPlot.Options = {
-        width,
-        height,
-        legend: { show: true, live: true },
-        cursor: { drag: { x: false, y: false } },
-        scales: {
-          x: { time: true, range: () => [history!.start, history!.end] },
-          y: {
-            range: (_u, mn, mx) => [
-              Math.min(0, mn),
-              max == null ? Math.max(0.001, mx * 1.12) : Math.max(max, mx),
-            ],
-          },
-        },
-        axes: [
-          {
-            stroke: "#8c99a7",
-            grid: { show: false },
-            ticks: { stroke: "#293544" },
-            font: "11px system-ui",
-            size: 32,
-            values: (_u, splits) =>
-              splits.map((v) =>
-                new Date(v * 1000).toLocaleTimeString(
-                  document.documentElement.lang,
-                  { hour: "2-digit", minute: "2-digit", hour12: false },
-                ),
-              ),
-          },
-          {
-            stroke: "#8c99a7",
-            grid: { stroke: "#26323d" },
-            ticks: { stroke: "#26323d" },
-            font: "10px system-ui",
-            size: 44,
-          },
-        ],
-        series: [
-          { label: t("time") },
-          ...series.map((s) => ({
-            label: s.label,
-            stroke: s.color,
-            width: 1.6,
-            spanGaps: false,
-            points: { show: false },
-            value: (_u: uPlot, value: number | null) =>
-              value == null
-                ? "—"
-                : `${Number(value.toPrecision(3))}${unit ? ` ${unit}` : ""}`,
-          })),
-        ],
-      };
-      plot = new uPlot(opts, aligned, holder);
-      lastConfig = config;
-    } else {
-      plot.setSize({ width, height });
-      plot.setData(aligned);
-      plot.setScale("x", { min: history.start, max: history.end });
-    }
+
+  let peaks = $state(false),
+    expanded = $state(false),
+    loading = $state(false),
+    failed = $state(false);
+  let hover = $state<number | null>(null);
+  let selection = $state.raw<History | null>(null);
+  let dialog = $state<HTMLDialogElement>();
+  let generation = 0;
+  let current = $derived(selection ?? history);
+  let chart = $derived(current ? chartData(current, series) : null);
+  let index = $derived(hover ?? chart?.latest ?? 0);
+  let detailed = $derived(chart?.rows.some((r) => r.summary));
+  let baseDuration = $derived(history ? history.end - history.start : 0);
+  let key = $derived(series.map((s) => s.key).join("/"));
+  let format = $derived(
+    new Intl.NumberFormat(locale, { maximumSignificantDigits: 4 }),
+  );
+  let clock = $derived(
+    new Intl.DateTimeFormat(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }),
+  );
+  let date = $derived(
+    new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }),
+  );
+  function at(time: number) {
+    return clock.format(time * 1000);
+  }
+  function display(value: number | null, suffix: string) {
+    return value == null
+      ? "—"
+      : format.format(value) + (suffix ? " " + suffix : "");
+  }
+  function reset() {
+    generation++;
+    selection = null;
+    hover = null;
+    failed = false;
+    loading = false;
   }
   $effect(() => {
-    history;
-    series;
-    max;
-    unit;
-    width;
-    available;
-    render();
+    baseDuration;
+    key;
+    reset();
   });
+  async function zoom(from: number, to: number) {
+    if (!current || loading) return;
+    from = Math.max(current.start, Math.floor(from));
+    to = Math.min(current.end, Math.ceil(to));
+    if (to - from < 10 || to - from >= current.end - current.start) return;
+    const id = ++generation;
+    failed = false;
+    loading = true;
+    try {
+      const data = await get<History>("api/history", {
+        from,
+        to,
+        detail: "true",
+      });
+      if (id === generation) {
+        selection = data;
+        hover = null;
+      }
+    } catch {
+      if (id === generation) failed = true;
+    } finally {
+      if (id === generation) loading = false;
+    }
+  }
+  function around(time: number) {
+    if (!current) return;
+    const span = Math.min(900, Math.floor((current.end - current.start) / 3));
+    const start = Math.max(
+      current.start,
+      Math.min(time - span / 2, current.end - span),
+    );
+    void zoom(start, start + span);
+  }
+  async function expand() {
+    hover = null;
+    expanded = true;
+    await tick();
+    dialog?.showModal();
+  }
 </script>
 
-<div class="chart-wrap" style:min-height="{height + 30}px">
-  <div class="chart-host" bind:this={holder}></div>
-  {#if !available}<div class="chart-placeholder">{t("noData")}</div>{/if}
+{#snippet content()}
+  <div class="chart-tools">
+    {#if detailed}
+      <div class="ranges">
+        <button
+          class={{ selected: !peaks }}
+          aria-pressed={!peaks}
+          onclick={() => (peaks = false)}>{t("chartMean")}</button
+        >
+        <button
+          class={{ selected: peaks }}
+          aria-pressed={peaks}
+          onclick={() => (peaks = true)}>{t("chartPeaks")}</button
+        >
+      </div>
+    {/if}
+    {#if selection || failed || loading}
+      <button class="chart-link" onclick={reset}>{t("chartReset")}</button>
+    {/if}
+    {#if !expanded}
+      <button
+        class="icon-button"
+        title={t("chartExpand")}
+        aria-label={t("chartExpand") + " · " + title}
+        onclick={expand}
+      >
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          stroke="currentColor"
+          fill="none"
+          stroke-width="1.5"
+          aria-hidden="true"
+          ><path d="M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4" /></svg
+        ></button
+      >
+    {/if}
+  </div>
+  {#if failed}<p class="notice" role="alert">{t("historyError")}</p>{/if}
+  {#if chart && current}
+    {#if expanded || selection}
+      <p class="note">
+        {date.format(current.start * 1000)}
+        {at(current.start)} – {date.format(current.end * 1000)}
+        {at(current.end)}
+      </p>
+    {/if}
+    {#if chart.rows.some((r) => r.available)}
+      <ChartPlot
+        data={chart}
+        {peaks}
+        {max}
+        {locale}
+        onzoom={zoom}
+        onpoint={(i) => (hover = i)}
+      />
+      <div class="chart-legend">
+        {#if !peaks || !detailed}
+          <time>{at(chart.times[index] ?? current.end)}</time>
+        {/if}
+        {#each chart.rows as row}
+          <span class="reading"
+            ><span class="label" style:--ink={"var(--" + row.color + ")"}
+              >{row.label}</span
+            >
+            <strong
+              >{display(
+                (peaks && row.summary ? row.high[index] : row.mean[index]) ??
+                  null,
+                row.unit ?? unit,
+              )}</strong
+            >
+            {#if peaks && row.peakTime[index] != null}<time
+                >{at(row.peakTime[index])}</time
+              >{/if}
+          </span>
+        {/each}
+      </div>
+      {#if detailed}
+        <details open={expanded} class="chart-stats">
+          <summary>{t("chartStats")}</summary>
+          {#each chart.rows as row}
+            {#if row.summary}
+              <div class="stat-row">
+                <strong class="label" style:--ink={"var(--" + row.color + ")"}
+                  >{row.label}</strong
+                >
+                <span
+                  >{t("chartMin")}
+                  <b>{display(row.summary.min, row.unit ?? unit)}</b></span
+                >
+                <span
+                  >{t("chartMean")}
+                  <b>{display(row.summary.average, row.unit ?? unit)}</b></span
+                >
+                <span
+                  >{t("chartMax")}
+                  <b>{display(row.summary.max, row.unit ?? unit)}</b></span
+                >
+                <button
+                  class="chart-link"
+                  disabled={loading || current.end - current.start < 30}
+                  title={t("chartZoom")}
+                  onclick={() => row.summary && around(row.summary.peak)}
+                  >{date.format(row.summary.peak * 1000)} · {at(
+                    row.summary.peak,
+                  )} ⊕</button
+                >
+              </div>
+            {/if}
+          {/each}
+          <p class="note">{t("chartHelp")}</p>
+        </details>
+      {/if}
+    {:else}
+      <p class="chart-placeholder">{t("noData")}</p>
+    {/if}
+  {/if}
+{/snippet}
+
+<div class="chart-wrap" aria-busy={loading}>
+  {#if !current}
+    <p class="chart-placeholder">{t("noData")}</p>
+  {:else if expanded}
+    <dialog
+      bind:this={dialog}
+      aria-label={title}
+      onclose={() => {
+        expanded = false;
+        hover = null;
+      }}
+    >
+      <div class="row-between">
+        <h3>{title}</h3>
+        <button class="quiet-button" onclick={() => dialog?.close()}
+          >{t("close")}</button
+        >
+      </div>
+      {@render content()}
+    </dialog>
+  {:else}
+    {@render content()}
+  {/if}
 </div>
+
+<style>
+  .chart-wrap {
+    min-width: 0;
+    margin-top: 12px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .chart-wrap[aria-busy="true"] {
+    opacity: 0.68;
+    cursor: progress;
+  }
+  dialog {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    inset: 0;
+    margin: 0;
+    padding: clamp(14px, 3vw, 40px);
+    border: 0;
+    border-radius: 0;
+    --plot-height: clamp(190px, 52dvh, 780px);
+  }
+  .chart-tools,
+  .chart-legend,
+  .stat-row,
+  .reading {
+    display: flex;
+    align-items: center;
+    gap: 6px 12px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .chart-tools {
+    margin-top: 8px;
+    gap: 5px;
+  }
+  .chart-tools .ranges {
+    margin: 0;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+    padding: 2px;
+  }
+  .ranges button {
+    padding: 5px 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .icon-button {
+    margin-left: auto;
+    background: transparent;
+    color: var(--muted);
+  }
+  .chart-legend,
+  .chart-stats {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .chart-legend {
+    gap: 4px 14px;
+    padding-block: 6px;
+    min-height: 32px;
+  }
+  .reading {
+    gap: 2px 6px;
+  }
+  .reading time {
+    font-size: 11px;
+  }
+  .label {
+    min-width: 0;
+  }
+  .label::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: var(--ink);
+    margin-right: 5px;
+  }
+  strong,
+  b {
+    font-weight: 600;
+    color: var(--text);
+    min-width: 0;
+  }
+  .chart-stats {
+    border-top: 1px solid var(--border);
+    margin-top: 4px;
+  }
+  summary {
+    cursor: pointer;
+    padding: 9px 0 0;
+  }
+  .stat-row {
+    padding: 8px 0;
+    gap: 4px 12px;
+  }
+  .stat-row strong {
+    flex-basis: 100%;
+  }
+  .chart-link {
+    border: 0;
+    background: transparent;
+    color: var(--blue);
+    font-size: 12px;
+    padding: 4px 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .chart-link:hover {
+    text-decoration: underline;
+  }
+  .chart-placeholder {
+    padding: 32px 0;
+    text-align: center;
+    color: var(--muted);
+  }
+</style>

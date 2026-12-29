@@ -50,11 +50,38 @@ pub fn prune(dir: &Path, day: u64, retention_days: u64) -> io::Result<()> {
     Ok(())
 }
 
-pub fn query(dir: &Path, minutes: u64, now: u64, sampling_seconds: u64) -> io::Result<Value> {
-    let end = now;
-    let start = end.saturating_sub(minutes * 60);
-    let step = (minutes * 60 / 180).max(sampling_seconds).max(5);
-    let mut buckets: BTreeMap<u64, BTreeMap<String, (f64, u64)>> = BTreeMap::new();
+#[derive(Default)]
+struct Bucket {
+    sum: f64,
+    count: u64,
+    low: f64,
+    high: f64,
+    peak: u64,
+}
+
+impl Bucket {
+    fn record(&mut self, time: u64, value: f64) {
+        if self.count == 0 || value < self.low {
+            self.low = value;
+        }
+        if self.count == 0 || value > self.high || (value == self.high && time < self.peak) {
+            self.high = value;
+            self.peak = time;
+        }
+        self.sum += value;
+        self.count += 1;
+    }
+}
+
+pub fn query(
+    dir: &Path,
+    start: u64,
+    end: u64,
+    sampling_seconds: u64,
+    detail: bool,
+) -> io::Result<Value> {
+    let step = (end - start).div_ceil(180).max(sampling_seconds).max(5);
+    let mut buckets: BTreeMap<u64, BTreeMap<String, Bucket>> = BTreeMap::new();
     for day in start / 86400..=end / 86400 {
         let file = match File::open(dir.join(format!("history-{day}.jsonl"))) {
             Ok(file) => file,
@@ -73,28 +100,75 @@ pub fn query(dir: &Path, minutes: u64, now: u64, sampling_seconds: u64) -> io::R
             let values = buckets.entry(bucket).or_default();
             for (key, value) in sample.metrics {
                 if value.is_finite() {
-                    let entry = values.entry(key).or_default();
-                    entry.0 += value;
-                    entry.1 += 1;
+                    values
+                        .entry(key)
+                        .or_default()
+                        .record(sample.timestamp, value);
                 }
             }
         }
     }
     let mut series: BTreeMap<String, Vec<(u64, f64)>> = BTreeMap::new();
+    // Details match series by position. Keep the existing API and payload size for other clients.
+    let mut stats: BTreeMap<String, Vec<(f64, f64, u64, u64)>> = BTreeMap::new();
     for (time, values) in buckets {
-        for (key, (sum, count)) in values {
+        for (key, bucket) in values {
+            if detail {
+                stats.entry(key.clone()).or_default().push((
+                    bucket.low,
+                    bucket.high,
+                    bucket.peak,
+                    bucket.count,
+                ));
+            }
             series
                 .entry(key)
                 .or_default()
-                .push((time, sum / count as f64));
+                .push((time, bucket.sum / bucket.count as f64));
         }
     }
-    Ok(serde_json::json!({"start":start,"end":end,"step":step,"series":series}))
+    let mut result = serde_json::json!({"start":start,"end":end,"step":step,"series":series});
+    if detail {
+        result["stats"] = serde_json::to_value(stats)?;
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn peaks_across_midnight_and_missing_buckets() {
+        let dir = std::env::temp_dir().join(format!("hm-peaks-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for (timestamp, value) in [(86395, -2.), (86405, 91.), (86400, 91.), (87400, -3.)] {
+            write_snapshot(
+                &dir,
+                &Value::Null,
+                &Sample {
+                    timestamp,
+                    metrics: BTreeMap::from([("test".into(), value)]),
+                },
+            )
+            .unwrap();
+        }
+        let result = query(&dir, 86390, 86390 + 86400, 5, true).unwrap();
+        assert_eq!(
+            result["series"]["test"],
+            serde_json::json!([[86390, 60.], [87350, -3.]])
+        );
+        assert_eq!(
+            result["stats"]["test"],
+            serde_json::json!([[-2., 91., 86400, 3], [-3., -3., 87400, 1]])
+        );
+        let zoom = query(&dir, 86400, 86460, 5, true).unwrap();
+        assert_eq!(
+            zoom["stats"]["test"],
+            serde_json::json!([[91., 91., 86400, 1], [91., 91., 86405, 1]])
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn history_aggregates_and_filters() {
         let dir =
@@ -108,9 +182,16 @@ mod tests {
             };
             write_snapshot(&dir, &serde_json::json!({}), &sample).unwrap();
         }
-        let result = query(&dir, 15, time, 5).unwrap();
+        let result = query(&dir, time - 900, time, 5, false).unwrap();
         assert_eq!(result["series"]["cpu"].as_array().unwrap().len(), 1);
         assert_eq!(result["series"]["cpu"][0][1].as_f64(), Some(6.));
+        assert!(result.get("stats").is_none());
+        let details = query(&dir, time - 900, time, 5, true).unwrap();
+        assert_eq!(details["series"], result["series"]);
+        assert_eq!(
+            details["stats"]["cpu"],
+            serde_json::json!([[4., 8., time - 9, 2]])
+        );
         let old = dir.join("history-1.jsonl");
         fs::write(&old, "old").unwrap();
         let current = dir.join("history-100.jsonl");

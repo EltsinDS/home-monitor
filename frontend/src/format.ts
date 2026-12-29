@@ -1,9 +1,9 @@
 export const dash = "—";
 export const colors = {
-  green: "#57d3a0",
-  blue: "#79b9ff",
-  amber: "#f1bc72",
-  red: "#f08c89",
+  green: "green",
+  blue: "blue",
+  amber: "amber",
+  red: "red",
 };
 export const fmt = (n: number | null | undefined, d = 1, locale = "en") =>
   typeof n === "number" && Number.isFinite(n)
