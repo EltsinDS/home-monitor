@@ -52,8 +52,10 @@
     const bands: uPlot.Band[] = [];
     const aligned: uPlot.AlignedData = [d.times];
     const points = { show: false };
-    for (const row of d.rows) {
-      const ink = color(row.color);
+    const patterned =
+      palette.startsWith("safe") || palette.startsWith("contrast");
+    for (const [index, row] of d.rows.entries()) {
+      const ink = color("series-" + index) || color(row.color);
       if (row.summary) {
         const first = lines.length;
         aligned.push(row.high, row.low);
@@ -70,7 +72,8 @@
       lines.push({
         label: row.label,
         stroke: ink,
-        width: 1.75,
+        width: patterned ? 2.25 : 1.75,
+        dash: patterned && index === 1 ? [7, 4] : [],
         spanGaps: false,
         points: {
           show: true,

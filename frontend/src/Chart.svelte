@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { chartFormatter } from "./format";
   import { tick } from "svelte";
   import { get } from "./api";
   import { chartData } from "./chartData";
@@ -36,9 +37,7 @@
   let detailed = $derived(chart?.rows.some((r) => r.summary));
   let baseDuration = $derived(history ? history.end - history.start : 0);
   let key = $derived(series.map((s) => s.key).join("/"));
-  let format = $derived(
-    new Intl.NumberFormat(locale, { maximumSignificantDigits: 4 }),
-  );
+  let display = $derived(chartFormatter(locale));
   let clock = $derived(
     new Intl.DateTimeFormat(locale, {
       hour: "2-digit",
@@ -52,11 +51,6 @@
   );
   function at(time: number) {
     return clock.format(time * 1000);
-  }
-  function display(value: number | null, suffix: string) {
-    return value == null
-      ? "—"
-      : format.format(value) + (suffix ? " " + suffix : "");
   }
   function reset() {
     generation++;
@@ -172,9 +166,12 @@
         {#if !peaks || !detailed}
           <time>{at(chart.times[index] ?? current.end)}</time>
         {/if}
-        {#each chart.rows as row}
+        {#each chart.rows as row, seriesIndex}
           <span class="reading"
-            ><span class="label" style:--ink={"var(--" + row.color + ")"}
+            ><span
+              class="label"
+              data-line={seriesIndex}
+              style:--ink={`var(--series-${seriesIndex}, var(--${row.color}))`}
               >{row.label}</span
             >
             <strong
@@ -193,10 +190,13 @@
       {#if detailed}
         <details open={expanded} class="chart-stats">
           <summary>{t("chartStats")}</summary>
-          {#each chart.rows as row}
+          {#each chart.rows as row, seriesIndex}
             {#if row.summary}
               <div class="stat-row">
-                <strong class="label" style:--ink={"var(--" + row.color + ")"}
+                <strong
+                  class="label"
+                  data-line={seriesIndex}
+                  style:--ink={`var(--series-${seriesIndex}, var(--${row.color}))`}
                   >{row.label}</strong
                 >
                 <span
@@ -339,6 +339,19 @@
     border-radius: 2px;
     background: var(--ink);
     margin-right: 5px;
+  }
+  :global(html:is([data-theme^="safe"], [data-theme^="contrast"]))
+    .label::before {
+    background: none;
+    width: 20px;
+    height: 0;
+    border-radius: 0;
+    border-top: 3px solid var(--ink);
+    vertical-align: middle;
+  }
+  :global(html:is([data-theme^="safe"], [data-theme^="contrast"]))
+    .label[data-line="1"]::before {
+    border-top-style: dashed;
   }
   strong,
   b {
