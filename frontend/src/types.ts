@@ -312,7 +312,16 @@ export interface Archive {
   timestamp: number;
   size: number;
 }
+export interface Replication {
+  provider: "yandex" | "google-drive" | "s3" | "sftp" | "webdav" | "dropbox";
+  state: "verified" | "failed" | "pending" | "unavailable" | "stale";
+  checked?: number;
+  success?: number | null;
+  pending?: number;
+  verified?: number;
+}
 export interface BackupStatus {
+  replication?: Replication[];
   available: boolean;
   roots: { id: string; label: string }[];
   preferences: BackupPreferences;

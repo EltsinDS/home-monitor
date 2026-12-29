@@ -272,7 +272,16 @@
     "rebootSent": "Запрос передан системе",
     "scheduleReboot": "Запустить отсчёт",
     "rebootWarning": "Сохрани работу. Через 60 секунд сервер прервёт все подключения. Закрытие вкладки не отменяет перезагрузку. Для подтверждения введи ключ владельца.",
-    "rebootNotPending": "Отменить уже нельзя. Проверь состояние сервера."
+    "rebootNotPending": "Отменить уже нельзя. Проверь состояние сервера.",
+    "cloudCopies": "Облачные копии",
+    "yandexDisk": "Яндекс Диск",
+    "cloudVerified": "Копии проверены",
+    "cloudFailed": "Ошибка проверки",
+    "cloudPending": "Ожидают проверки",
+    "cloudCheck": "Последняя проверка",
+    "cloudSuccess": "Успешная проверка",
+    "cloudMatched": "Сверено архивов",
+    "cloudMissing": "Без подтверждения"
   },
   "en": {
     "system": "System",
@@ -547,7 +556,16 @@
     "rebootSent": "Request sent to the system",
     "scheduleReboot": "Start countdown",
     "rebootWarning": "Save your work. All connections will close in 60 seconds. Closing this tab will not cancel the reboot. Enter your owner key to confirm.",
-    "rebootNotPending": "Cannot cancel. Check the server status."
+    "rebootNotPending": "Cannot cancel. Check the server status.",
+    "cloudCopies": "Cloud backups",
+    "yandexDisk": "Yandex Disk",
+    "cloudVerified": "Copies verified",
+    "cloudFailed": "Verification failed",
+    "cloudPending": "Pending verification",
+    "cloudCheck": "Last check",
+    "cloudSuccess": "Last successful check",
+    "cloudMatched": "Archives verified",
+    "cloudMissing": "Unconfirmed"
   },
   "es": {
     "system": "Sistema",
@@ -822,7 +840,16 @@
     "rebootSent": "Solicitud enviada al sistema",
     "scheduleReboot": "Iniciar cuenta atrás",
     "rebootWarning": "Guarda tu trabajo. En 60 segundos se cerrarán las conexiones. Cerrar la pestaña no cancela el reinicio. Confirma con la clave del propietario.",
-    "rebootNotPending": "No se puede cancelar. Comprueba el servidor."
+    "rebootNotPending": "No se puede cancelar. Comprueba el servidor.",
+    "cloudCopies": "Copias en la nube",
+    "yandexDisk": "Yandex Disk",
+    "cloudVerified": "Copias verificadas",
+    "cloudFailed": "Error de verificación",
+    "cloudPending": "Verificación pendiente",
+    "cloudCheck": "Última revisión",
+    "cloudSuccess": "Última revisión correcta",
+    "cloudMatched": "Archivos verificados",
+    "cloudMissing": "Sin confirmar"
   },
   "fr": {
     "system": "Système",
@@ -1097,7 +1124,16 @@
     "rebootSent": "Demande envoyée au système",
     "scheduleReboot": "Lancer le compte à rebours",
     "rebootWarning": "Enregistrez votre travail. Les connexions seront coupées dans 60 secondes. Fermer cet onglet n’annule pas le redémarrage. Confirmez avec la clé du propriétaire.",
-    "rebootNotPending": "Annulation impossible. Vérifiez le serveur."
+    "rebootNotPending": "Annulation impossible. Vérifiez le serveur.",
+    "cloudCopies": "Sauvegardes cloud",
+    "yandexDisk": "Yandex Disk",
+    "cloudVerified": "Copies vérifiées",
+    "cloudFailed": "Échec de la vérification",
+    "cloudPending": "En attente de vérification",
+    "cloudCheck": "Dernière vérification",
+    "cloudSuccess": "Dernière vérification réussie",
+    "cloudMatched": "Archives vérifiées",
+    "cloudMissing": "Non confirmées"
   },
   "de": {
     "system": "System",
@@ -1372,7 +1408,16 @@
     "rebootSent": "Anfrage an das System gesendet",
     "scheduleReboot": "Countdown starten",
     "rebootWarning": "Speichere deine Arbeit. In 60 Sekunden werden alle Verbindungen getrennt. Das Schließen des Tabs bricht den Neustart nicht ab. Bestätige mit dem Eigentümerschlüssel.",
-    "rebootNotPending": "Abbruch nicht möglich. Serverstatus prüfen."
+    "rebootNotPending": "Abbruch nicht möglich. Serverstatus prüfen.",
+    "cloudCopies": "Cloud-Backups",
+    "yandexDisk": "Yandex Disk",
+    "cloudVerified": "Kopien geprüft",
+    "cloudFailed": "Prüfung fehlgeschlagen",
+    "cloudPending": "Prüfung ausstehend",
+    "cloudCheck": "Letzte Prüfung",
+    "cloudSuccess": "Letzte erfolgreiche Prüfung",
+    "cloudMatched": "Geprüfte Archive",
+    "cloudMissing": "Unbestätigt"
   },
   "ja": {
     "system": "システム",
@@ -1647,7 +1692,16 @@
     "rebootSent": "システムに要求を送信しました",
     "scheduleReboot": "カウントダウンを開始",
     "rebootWarning": "作業を保存してください。60秒後に全接続が切断されます。タブを閉じても再起動は中止されません。所有者キーで確認してください。",
-    "rebootNotPending": "キャンセルできません。サーバーの状態を確認してください。"
+    "rebootNotPending": "キャンセルできません。サーバーの状態を確認してください。",
+    "cloudCopies": "クラウドバックアップ",
+    "yandexDisk": "Yandex Disk",
+    "cloudVerified": "確認済み",
+    "cloudFailed": "確認失敗",
+    "cloudPending": "確認待ち",
+    "cloudCheck": "最終確認",
+    "cloudSuccess": "最終成功日時",
+    "cloudMatched": "確認済みアーカイブ",
+    "cloudMissing": "未確認"
   },
   "zh": {
     "system": "系统",
@@ -1922,7 +1976,16 @@
     "rebootSent": "已向系统发送请求",
     "scheduleReboot": "开始倒计时",
     "rebootWarning": "请保存工作。60 秒后所有连接将断开。关闭标签页不会取消重启。请输入所有者密钥确认。",
-    "rebootNotPending": "无法取消。请检查服务器状态。"
+    "rebootNotPending": "无法取消。请检查服务器状态。",
+    "cloudCopies": "云端备份",
+    "yandexDisk": "Yandex Disk",
+    "cloudVerified": "副本已验证",
+    "cloudFailed": "验证失败",
+    "cloudPending": "待验证",
+    "cloudCheck": "上次检查",
+    "cloudSuccess": "上次成功检查",
+    "cloudMatched": "已验证归档",
+    "cloudMissing": "未确认"
   },
   "pt": {
     "system": "Sistema",
@@ -2197,6 +2260,15 @@
     "rebootSent": "Pedido enviado ao sistema",
     "scheduleReboot": "Iniciar contagem",
     "rebootWarning": "Salve seu trabalho. Todas as conexões serão encerradas em 60 segundos. Fechar a aba não cancela o reinício. Confirme com a chave do proprietário.",
-    "rebootNotPending": "Não é possível cancelar. Verifique o servidor."
+    "rebootNotPending": "Não é possível cancelar. Verifique o servidor.",
+    "cloudCopies": "Backups na nuvem",
+    "yandexDisk": "Yandex Disk",
+    "cloudVerified": "Cópias verificadas",
+    "cloudFailed": "Falha na verificação",
+    "cloudPending": "Verificação pendente",
+    "cloudCheck": "Última verificação",
+    "cloudSuccess": "Última verificação bem-sucedida",
+    "cloudMatched": "Arquivos verificados",
+    "cloudMissing": "Sem confirmação"
   }
 }

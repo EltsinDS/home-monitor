@@ -1,4 +1,5 @@
 //! Bounded, owner-only file-root backups. Archives are created by the non-root web account.
+mod reports;
 use crate::{
     auth::{Auth, csrf},
     config::{Backups as Config, FileRoot, Role},
@@ -393,14 +394,21 @@ async fn get_backups(State(state): State<Arc<Backups>>, headers: HeaderMap) -> R
         return failure(StatusCode::FORBIDDEN, "accessDenied");
     }
     let worker = state.clone();
-    let list = match tokio::task::spawn_blocking(move || archives(&worker)).await {
+    let (list, reports) = match tokio::task::spawn_blocking(move || {
+        archives(&worker).map(|list| {
+            let reports = reports::collect(&list, now());
+            (list, reports)
+        })
+    })
+    .await
+    {
         Ok(Ok(list)) => list,
         _ => return failure(StatusCode::SERVICE_UNAVAILABLE, "backupFailed"),
     };
     let used = list.iter().map(|a| a.size).sum::<u64>();
     let inner = state.data.lock().await;
     Json(json!({"available":state.config.directory.is_some(),"roots":state.roots.iter().map(|r|json!({"id":r.id,"label":r.label})).collect::<Vec<_>>(),
-        "preferences":inner.prefs,"archives":list,"used_bytes":used,"max_total_bytes":state.config.max_total_bytes,
+        "preferences":inner.prefs,"replication":reports,"archives":list,"used_bytes":used,"max_total_bytes":state.config.max_total_bytes,
         "max_archive_bytes":state.config.max_archive_bytes,"running":inner.running,"last_result":inner.last_result})).into_response()
 }
 async fn save_preferences(

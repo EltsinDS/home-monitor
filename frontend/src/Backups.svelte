@@ -4,6 +4,20 @@
   import { bytes } from "./format";
   import type { Archive, BackupPreferences, BackupStatus, T } from "./types";
   let { t, locale }: { t: T; locale: string } = $props();
+  const providers = {
+    "google-drive": "Google Drive",
+    s3: "S3",
+    sftp: "SFTP",
+    webdav: "WebDAV",
+    dropbox: "Dropbox",
+  };
+  const labels = {
+    verified: "cloudVerified",
+    failed: "cloudFailed",
+    pending: "cloudPending",
+    stale: "stale",
+    unavailable: "unavailable",
+  };
   let status = $state<BackupStatus | null>(null),
     draft = $state<BackupPreferences | null>(null),
     busy = $state(false),
@@ -135,6 +149,49 @@
       >
     </div>
   </div>
+  {#if status.replication?.length}
+    <h2 class="subheading">{t("cloudCopies")}</h2>
+    {#each status.replication as report (report.provider)}
+      <section class="card replication">
+        <div class="row-between">
+          <h3>
+            {report.provider === "yandex"
+              ? t("yandexDisk")
+              : providers[report.provider]}
+          </h3>
+          <span
+            class={[
+              "badge",
+              {
+                good: report.state === "verified",
+                bad: report.state === "failed",
+                warn: report.state === "stale" || report.state === "pending",
+              },
+            ]}>{t(labels[report.state])}</span
+          >
+        </div>
+        {#if report.checked}
+          <div class="report-data">
+            <div>
+              <small>{t("cloudCheck")}</small>{new Date(
+                report.checked * 1000,
+              ).toLocaleString(locale)}
+            </div>
+            <div>
+              <small>{t("cloudSuccess")}</small>{report.success
+                ? new Date(report.success * 1000).toLocaleString(locale)
+                : "—"}
+            </div>
+            <div>
+              <small>{t("cloudMatched")}</small>{report.verified} / {status
+                .archives.length}
+            </div>
+            <div><small>{t("cloudMissing")}</small>{report.pending}</div>
+          </div>
+        {/if}
+      </section>
+    {/each}
+  {/if}
   <h2 class="subheading">{t("backupRoots")}</h2>
   <div class="card">
     {#each status.roots as root}<div class="simple-row">
@@ -188,3 +245,25 @@
     </table>
   </div>
 {:else}<div class="card empty">{t("connecting")}</div>{/if}
+
+<style>
+  .replication {
+    margin-bottom: 12px;
+    overflow-wrap: anywhere;
+  }
+  .replication h3 {
+    margin: 0;
+  }
+  .report-data {
+    margin-top: 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+    gap: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  small {
+    display: block;
+    color: var(--muted);
+    margin-bottom: 5px;
+  }
+</style>

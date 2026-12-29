@@ -51,3 +51,26 @@ Open **Services → Reboot server** in a secure browser context. Verify the host
 For automatic startup, verify that the host's systemd units are enabled. Docker users should also verify Docker startup and the web container restart policy. Compose defaults to `unless-stopped`. A manually stopped container may need to be started explicitly.
 
 Cloud replication is separate from Home Monitor's local archive feature. Keep provider credentials outside the web container and the selected file roots. Verify each remote object and rehearse a restore independently of local retention.
+
+## Replication reports
+
+Local backup creation and off-host replication are independent. An optional external worker can report the last check for each destination. The dashboard displays results to the owner in Backups. Home Monitor never receives provider credentials and cannot delete or upload cloud objects. This interface does not provision a storage account or supply a transfer driver.
+
+Set `HOME_MONITOR_BACKUP_REPORTS` on web to a comma-separated selection of `yandex,google-drive,s3,sftp,webdav,dropbox`. These IDs label reports only. Each enabled provider needs an independent worker. Mount a dedicated directory containing only reports at `/run/home-monitor-cloud` read-only. Example Compose override for a worker writing yandex.json on the host.
+
+```yaml
+services:
+  web:
+    environment:
+      HOME_MONITOR_BACKUP_REPORTS: yandex
+    volumes:
+      - /var/lib/backup-reports:/run/home-monitor-cloud:ro
+```
+
+Write one JSON file per provider by atomic rename on the same filesystem. The filename is its provider ID followed by .json. The worker must compare remote size and checksum with a trusted local record of the uploaded bytes before marking an archive verified. Use Unix seconds for the check finish time and last fully successful run. Retain the previous successful time on partial failure. Report only confirmed IDs from the latest run. Each ID is lowercase SHA-256 hex of the UTF-8 bytes of the local root ID, a slash, and the original local archive filename, without a newline. This identifies an archive for matching and does not verify its contents. No filenames, tokens, buckets, account IDs or free-form messages belong in the report.
+
+```json
+{"version":1,"checked":1700000000,"success":null,"failed":true,"verified":[]}
+```
+
+Reports have a 128 KiB and 1024-ID limit. Unknown fields, invalid timestamps, symlinks or missing files produce an unavailable status. A report older than two hours is stale. An archive created after the last run appears unconfirmed until the next successful check. Independent restore testing is still necessary.
