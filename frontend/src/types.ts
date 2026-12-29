@@ -223,12 +223,17 @@ export interface History {
   end: number;
   step: number;
   series: Record<string, [number, number][]>;
+  stats?: Record<
+    string,
+    [min: number, max: number, peak: number, count: number][]
+  >;
 }
 export interface Series {
   key: string;
   label: string;
   color: string;
   scale?: number;
+  unit?: string;
 }
 export interface FileRoot {
   id: string;
@@ -281,7 +286,12 @@ export interface AlertSettings {
   revision: number;
   enabled: boolean;
   rules: AlertRule[];
-  telegram: { enabled: boolean; chat_id: string; message_thread_id: number | null; token_configured: boolean };
+  telegram: {
+    enabled: boolean;
+    chat_id: string;
+    message_thread_id: number | null;
+    token_configured: boolean;
+  };
   webhook: { enabled: boolean; format: WebhookFormat; url_configured: boolean };
 }
 export interface AlertEvent {

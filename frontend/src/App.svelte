@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import ThemeSelect from "./ThemeSelect.svelte";
   import Overview from "./Overview.svelte";
   import Hardware from "./Hardware.svelte";
   import Network from "./Network.svelte";
@@ -33,12 +34,13 @@
   };
   const initial = localStorage.getItem("hm-language") || "en";
   let locale = $state(locales[initial] ? initial : "en");
-  let t = $derived(
-    (key: string) => locales[locale]?.[key] || locales.en[key] || key,
-  );
+  let t = $derived.by(() => {
+    const words = locales[locale];
+    return (key: string) => words?.[key] || locales.en[key] || key;
+  });
   let session = $state<Session | null>(null),
     data = $state<Snapshot | null>(null),
-    history = $state<History | null>(null),
+    history = $state.raw<History | null>(null),
     settings = $state<Settings | null>(null),
     active = $state<Section>("overview"),
     range = $state(15),
@@ -173,6 +175,7 @@
   let snapshotRunning = false,
     historyRunning = false;
   let stale = $state(false);
+  let historyFailed = $state(false);
   async function refresh() {
     if (!authenticated || snapshotRunning) return;
     snapshotRunning = true;
@@ -193,9 +196,16 @@
     historyRunning = true;
     const requested = range;
     try {
-      const value = await get<History>("api/history", { minutes: requested });
-      if (range === requested) history = value;
+      const value = await get<History>("api/history", {
+        minutes: requested,
+        detail: "true",
+      });
+      if (range === requested) {
+        history = value;
+        historyFailed = false;
+      }
     } catch (e) {
+      if (range === requested) historyFailed = true;
       expired(e);
     } finally {
       historyRunning = false;
@@ -270,6 +280,8 @@
     };
   });
   function setRange(n: number) {
+    if (range !== n) history = null;
+    historyFailed = false;
     range = n;
     void refreshHistory();
   }
@@ -311,6 +323,7 @@
         >
       {/if}{#if message}<p class="notice">{message}</p>{/if}
     </form>
+    <ThemeSelect {t} />
     <select class="language-select" bind:value={locale} aria-label="Language"
       >{#each Object.entries(languages) as [code, label]}<option value={code}
           >{label}</option
@@ -353,7 +366,7 @@
         <div class="header-tools">
           <span class="badge"
             >{session?.role ? t(session.role) : t("viewer")}</span
-          ><select
+          ><ThemeSelect {t} /><select
             class="language-select"
             bind:value={locale}
             aria-label="Language"
@@ -393,7 +406,14 @@
                   >{t(["m15", "h1", "h6", "h24"][i])}</button
                 >{/each}
             </div>
-          </div>{/if}
+          </div>
+          {#if historyFailed}<p class="notice" role="alert">
+              {t("historyError")}
+              <button class="quiet-button" onclick={refreshHistory}
+                >{t("refresh")}</button
+              >
+            </p>{/if}
+        {/if}
         {#if data && active === "overview"}<Overview
             {data}
             {history}

@@ -126,6 +126,8 @@
         },
       ]}
     /><Chart
+      {locale}
+      title={alias(`net:${i.id}`, i.id)}
       {history}
       {t}
       series={[

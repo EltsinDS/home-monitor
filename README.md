@@ -164,6 +164,10 @@ The versioned API exposes `/metrics` in Prometheus text format under the configu
 
 History is local JSON Lines on the configured disk, capped at 64 MiB per calendar day with automatic file rotation and 2–30 days' retention. The UI displays 15 min, 1 h, 6 h and 24 h. Container logs rotate at 5 MiB × 2. Project files are never automatically deleted. On native installations systemd handles service logs. Use `sudo journalctl -u home-monitor-agent -n 50` to inspect the collector.
 
+Charts show a line for the average or peak and a shaded band between the minimum and maximum. Open **Range statistics** to see the sample-weighted average, minimum, maximum and time of the first peak. Select a peak time or drag across a chart to fetch a finer interval. **Reset zoom** returns to the live range. The expand button opens a full-window view. Close it with Escape or **Close**.
+
+The theme selector next to the language control offers Dark (default), Light, High contrast and System. The browser remembers this setting independently for each device. System follows changes in the operating system’s appearance.
+
 ## Development and automation
 
 ```sh

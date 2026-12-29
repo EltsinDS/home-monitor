@@ -66,12 +66,15 @@
         },
       ]}
     /><Chart
+      {locale}
+      title={t("processor")}
       {history}
       {t}
       series={[
-        { key: "cpu.usage", label: "CPU", color: colors.green },
+        { key: "cpu.usage", unit: "%", label: "CPU", color: colors.green },
         {
           key: "cpu.temperature",
+          unit: "°C",
           label: t("temperature"),
           color: colors.amber,
         },
@@ -98,9 +101,13 @@
         },
       ]}
     /><Chart
+      {locale}
+      title={t("memory")}
       {history}
       {t}
-      series={[{ key: "memory.usage", label: "RAM", color: colors.green }]}
+      series={[
+        { key: "memory.usage", unit: "%", label: "RAM", color: colors.green },
+      ]}
       max={100}
       unit="%"
     /></Card
@@ -123,12 +130,20 @@
           },
         ]}
       /><Chart
+        {locale}
+        title={alias(`gpu:${gpu.id}`, gpu.model)}
         {history}
         {t}
         series={[
-          { key: `gpu.${gpu.id}.usage`, label: "GPU", color: colors.green },
+          {
+            key: `gpu.${gpu.id}.usage`,
+            unit: "%",
+            label: "GPU",
+            color: colors.green,
+          },
           {
             key: `gpu.${gpu.id}.temperature`,
+            unit: "°C",
             label: t("temperature"),
             color: colors.amber,
           },

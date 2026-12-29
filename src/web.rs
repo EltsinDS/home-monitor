@@ -26,6 +26,56 @@ struct Web {
 #[derive(Deserialize)]
 struct Range {
     minutes: Option<u64>,
+    from: Option<u64>,
+    to: Option<u64>,
+    #[serde(default)]
+    detail: bool,
+}
+
+impl Range {
+    fn window(&self, now: u64) -> Option<(u64, u64)> {
+        match (self.from, self.to) {
+            (None, None) => {
+                let minutes = self
+                    .minutes
+                    .filter(|n| matches!(n, 15 | 60 | 360 | 1440))
+                    .unwrap_or(15);
+                Some((now.saturating_sub(minutes * 60), now))
+            }
+            (Some(start), Some(end))
+                if self.minutes.is_none() && start < end && end <= now && end - start <= 86400 =>
+            {
+                // A chart can be up to one refresh behind the rolling 24-hour boundary.
+                let visible_start = start.max(now.saturating_sub(86400));
+                (visible_start < end).then_some((visible_start, end))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn bounded_history_window() {
+    let mut params = Range {
+        minutes: None,
+        from: Some(13600),
+        to: Some(100000),
+        detail: true,
+    };
+    assert_eq!(params.window(100000), Some((13600, 100000)));
+    assert_eq!(params.window(100030), Some((13630, 100000)));
+    for (from, to) in [
+        (Some(1), Some(500)),
+        (None, Some(99000)),
+        (Some(0), Some(100000)),
+        (Some(99999), Some(100001)),
+        (Some(95000), Some(94999)),
+        (Some(99999), None),
+    ] {
+        params.from = from;
+        params.to = to;
+        assert_eq!(params.window(100000), None);
+    }
 }
 async fn snapshot(State(state): State<Web>) -> Response {
     match tokio::fs::read(state.dir.join("snapshot.json")).await {
@@ -38,16 +88,21 @@ async fn snapshot(State(state): State<Web>) -> Response {
     }
 }
 async fn history_api(State(state): State<Web>, Query(range): Query<Range>) -> Response {
-    let minutes = range
-        .minutes
-        .filter(|n| matches!(n, 15 | 60 | 360 | 1440))
-        .unwrap_or(15);
+    let Some((start, end)) = range.window(now()) else {
+        return (StatusCode::BAD_REQUEST, "Invalid history window").into_response();
+    };
     let Ok(permit) = state.history_permits.try_acquire_owned() else {
         return (StatusCode::TOO_MANY_REQUESTS, "History busy").into_response();
     };
     match tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        history::query(&state.dir, minutes, now(), state.config.sampling_seconds)
+        history::query(
+            &state.dir,
+            start,
+            end,
+            state.config.sampling_seconds,
+            range.detail,
+        )
     })
     .await
     {
