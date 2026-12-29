@@ -1,13 +1,20 @@
 <script lang="ts">
+  import Reboot from "./Reboot.svelte";
   import { send } from "./api";
   import type { Snapshot, T } from "./types";
   let {
     data,
     t,
     allowed,
+    reboot,
     refresh,
-  }: { data: Snapshot; t: T; allowed: string[]; refresh: () => void } =
-    $props();
+  }: {
+    data: Snapshot;
+    t: T;
+    allowed: string[];
+    reboot: boolean;
+    refresh: () => void;
+  } = $props();
   let search = $state(""),
     onlyManaged = $state(false),
     busy = $state(""),
@@ -56,6 +63,7 @@
       {t("running")} / {data.services?.length || 0}
     </p>
   </div>
+  {#if reboot}<Reboot {t} host={data.hostname} />{/if}
 </div>
 <div class="row-between file-search">
   <input

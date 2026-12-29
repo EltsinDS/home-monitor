@@ -445,6 +445,9 @@
             {data}
             {t}
             {refresh}
+            reboot={session?.role === "owner" &&
+              !!settings?.management.reboot &&
+              window.isSecureContext}
             allowed={session?.role === "owner"
               ? settings?.management.systemd || []
               : []}

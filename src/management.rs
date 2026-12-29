@@ -1,4 +1,5 @@
 //! Explicit, limited host operations, separate from the web process. No shell evaluation.
+pub(crate) mod reboot;
 use crate::{
     auth::{Auth, csrf},
     config::{Config, Management, Role},
@@ -20,9 +21,14 @@ use tokio::{
     sync::Semaphore,
     time::timeout,
 };
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Reboot {
+        key: String,
+    },
+    RebootStatus,
+    RebootCancel,
     WifiStatus,
     WifiScan,
     WifiRadio {
@@ -263,8 +269,20 @@ async fn bluez(args: &[&str], seconds: u64) -> Reply {
         Err(e) => e,
     }
 }
-async fn handle(config: &Management, action: Action) -> Reply {
+async fn handle(config: &Management, power: Option<&reboot::Reboot>, action: Action) -> Reply {
     match action {
+        Action::Reboot { key } => match power {
+            Some(p) => p.schedule(&key).await,
+            None => Reply::error("disabled"),
+        },
+        Action::RebootStatus => match power {
+            Some(p) => p.status().await,
+            None => Reply::error("disabled"),
+        },
+        Action::RebootCancel => match power {
+            Some(p) => p.cancel().await,
+            None => Reply::error("disabled"),
+        },
         Action::Docker { id, operation } if config.docker => {
             if !valid_container(&id) {
                 return Reply::error("invalid_device");
@@ -451,6 +469,7 @@ async fn handle(config: &Management, action: Action) -> Reply {
 }
 struct WebState {
     auth: Arc<Auth>,
+    reboot: bool,
     socket: Option<std::path::PathBuf>,
 }
 async fn request(
@@ -463,6 +482,18 @@ async fn request(
     };
     if identity.role != Role::Owner || identity.cookie && !csrf(&headers) {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if matches!(
+        action,
+        Action::Reboot { .. } | Action::RebootCancel | Action::RebootStatus
+    ) && !state.reboot
+    {
+        return (StatusCode::FORBIDDEN, Json(Reply::error("disabled"))).into_response();
+    }
+    if let Action::Reboot { key } = &action
+        && !state.auth.confirm_owner(key, Some(identity))
+    {
+        return (StatusCode::FORBIDDEN, Json(Reply::error("invalidKey"))).into_response();
     }
     let Some(socket) = &state.socket else {
         return (
@@ -501,6 +532,7 @@ pub fn router(config: &Config, auth: Arc<Auth>) -> Router {
         .layer(DefaultBodyLimit::max(4096))
         .with_state(Arc::new(WebState {
             auth,
+            reboot: reboot::enabled(config),
             socket: config.management.control_socket.clone(),
         }))
 }
@@ -513,18 +545,20 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error + Send 
     let listener = ipc::bind(path)?;
     listener.set_nonblocking(true)?;
     let listener = UnixListener::from_std(listener)?;
+    let power = Arc::new(reboot::Reboot::from_config(&config)?);
     let config = Arc::new(config.management);
     let semaphore = Arc::new(Semaphore::new(1));
     loop {
         let (mut stream, _) = listener.accept().await?;
         let permit = semaphore.clone().try_acquire_owned();
         let config = config.clone();
+        let power = power.clone();
         tokio::spawn(async move {
             let reply = match permit {
                 Ok(_permit) => {
                     match timeout(Duration::from_secs(4), ipc::read_async(&mut stream)).await {
                         Ok(Ok(bytes)) => match serde_json::from_slice::<Action>(&bytes) {
-                            Ok(action) => handle(&config, action).await,
+                            Ok(action) => handle(&config, power.as_ref().as_ref(), action).await,
                             Err(_) => Reply::error("invalid_request"),
                         },
                         _ => Reply::error("invalid_request"),
@@ -545,6 +579,25 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error + Send 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn reboot_is_opt_in_and_typed() {
+        let config = Management::default();
+        for action in [
+            Action::RebootStatus,
+            Action::RebootCancel,
+            Action::Reboot { key: String::new() },
+        ] {
+            assert_eq!(handle(&config, None, action).await.code, "disabled");
+        }
+        for raw in [
+            r#"{"action":"reboot"}"#,
+            r#"{"action":"reboot","key":"demo","delay":0}"#,
+            r#"{"action":"poweroff"}"#,
+        ] {
+            assert!(serde_json::from_str::<Action>(raw).is_err());
+        }
+    }
+
     #[test]
     fn validates_device_and_profiles() {
         assert!(device_path("hci0", "00:12:34:56:78:9A").is_some());

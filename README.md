@@ -1,6 +1,6 @@
 # Home Monitor
 
-Lightweight open-source Linux server monitoring and management dashboard for home labs, NAS machines and development servers. A Rust backend serves a responsive Svelte and TypeScript interface. Monitor CPU, RAM, GPU, disk health, fan RPM, motherboard sensors, network interfaces, Tailscale, Docker, systemd and Bluetooth. Optional owner-only management includes Wi-Fi, Bluetooth, existing containers and permitted services, file browsing, an interactive browser terminal, scheduled backups and threshold alerts. No external monitoring database or cloud account is required.
+Lightweight open-source Linux server monitoring and management dashboard for home labs, NAS machines and development servers. A Rust backend serves a responsive Svelte and TypeScript interface. Monitor CPU, RAM, GPU, disk health, fan RPM, motherboard sensors, network interfaces, Tailscale, Docker, systemd and Bluetooth. Optional owner-only management includes Wi-Fi, Bluetooth, existing containers, permitted services, [optional delayed reboot](docs/OPERATIONS.md#optional-host-reboot), file browsing, an interactive browser terminal, scheduled backups and threshold alerts. No external monitoring database or cloud account is required.
 
 Available in English, Russian, Spanish, Simplified Chinese, French, German, Brazilian Portuguese and Japanese.
 
