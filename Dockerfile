@@ -5,7 +5,7 @@ RUN npm ci --ignore-scripts
 COPY frontend/ ./
 RUN npm run check && npm run build
 
-FROM rust:1.100.1-slim-bookworm AS build
+FROM rust:1.101.0-slim-bookworm AS build
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
